@@ -1,0 +1,3171 @@
+:root {
+  --surface-glass: rgba(255, 255, 255, 0.88);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-danger: #ef4444;
+  --accent-danger-hover: #dc2626;
+  --accent-success: #10b981;
+  --accent-warning: #f59e0b;
+  --shadow-floating: 0 12px 32px -8px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  --radius-pill: 9999px;
+  --radius-card: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text-primary);
+  background: #f8fafc;
+}
+
+.app-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.whiteboard-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Floating top-center status badge */
+.top-status-bar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-floating);
+  pointer-events: auto;
+  max-width: calc(100vw - 32px);
+}
+
+.brand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  padding-right: 10px;
+  border-right: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+}
+
+.brand-accent {
+  color: #4f46e5;
+  font-weight: 800;
+}
+
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.status-pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #94a3b8;
+  transition: background-color 0.2s ease;
+}
+
+.status-pulse.listening {
+  background: var(--accent-success);
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: pulse-ring 1.6s infinite;
+}
+
+.status-pulse.speaking {
+  background: var(--accent-primary);
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
+  animation: pulse-ring 1.1s infinite;
+}
+
+.status-pulse.drawing {
+  background: #8b5cf6;
+  box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.55);
+  animation: pulse-ring 1s infinite;
+}
+
+.status-pulse.connecting {
+  background: var(--accent-warning);
+  animation: pulse-ring 1.2s infinite;
+}
+
+.status-pulse.synthesizing {
+  background: #6366f1;
+  box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.55);
+  animation: pulse-ring 0.9s infinite;
+}
+
+.status-pulse.error {
+  background: var(--accent-danger);
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(0, 0, 0, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+  }
+}
+
+.voice-select {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  background: rgba(248, 250, 252, 0.9);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  outline: none;
+}
+
+.voice-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Floating bottom-right control dock + transcript card */
+.floating-tutor-panel {
+  position: fixed;
+  right: 18px;
+  bottom: 68px;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  max-width: calc(100vw - 36px);
+}
+
+.transcript-card {
+  pointer-events: auto;
+  width: 340px;
+  max-width: calc(100vw - 36px);
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-floating);
+  overflow: hidden;
+}
+
+.transcript-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(248, 250, 252, 0.8);
+}
+
+.transcript-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.transcript-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+  max-height: 230px;
+}
+
+.transcript-empty {
+  margin: auto 0;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  padding: 16px 10px;
+}
+
+.transcript-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.transcript-item.user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: #eff6ff;
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  color: #1e3a8a;
+}
+
+.transcript-item.assistant {
+  align-self: flex-start;
+  max-width: 92%;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.transcript-item.board {
+  align-self: stretch;
+  background: #f5f3ff;
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  color: #5b21b6;
+  font-size: 11.5px;
+  padding: 5px 9px;
+}
+
+.transcript-role {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.transcript-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.transcript-input {
+  flex: 1;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  outline: none;
+  background: #f8fafc;
+  color: var(--text-primary);
+}
+
+.transcript-input:focus {
+  border-color: var(--accent-primary);
+  background: #ffffff;
+}
+
+.error-banner {
+  pointer-events: auto;
+  max-width: 340px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #991b1b;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-floating);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* Floating control pill bar */
+.control-dock {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-floating);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: none;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  white-space: nowrap;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  padding: 9px 16px;
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-primary-hover);
+}
+
+.btn-danger {
+  padding: 9px 16px;
+  background: var(--accent-danger);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--accent-danger-hover);
+}
+
+.btn-icon {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  background: #f1f5f9;
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
+.btn-icon.active-muted {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.btn-icon.active-toggle {
+  background: #eff6ff;
+  color: var(--accent-primary);
+  border-color: rgba(37, 99, 235, 0.25);
+}
+
+.btn-icon-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.btn-icon-sm:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text-primary);
+}
+
+.mic-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 18px;
+  padding: 0 4px;
+}
+
+.mic-bar {
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent-success);
+  transition: height 80ms linear, background-color 0.2s ease;
+}
+
+.mic-bar.muted {
+  background: #cbd5e1;
+}
+
+@media (max-width: 640px) {
+  .top-status-bar {
+    top: 10px;
+    padding: 6px 12px;
+    gap: 8px;
+  }
+
+  .brand-chip {
+    display: none;
+  }
+
+  .floating-tutor-panel {
+    right: 12px;
+    bottom: 64px;
+  }
+
+  .transcript-card {
+    width: calc(100vw - 24px);
+    max-height: 290px;
+  }
+}
+
+/* =====================================================================
+ * Solvely-Style Guided Lesson Mode Styles
+ * ===================================================================== */
+
+body {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  white-space: nowrap;
+}
+
+.mode-tab.is-active {
+  background: #ffffff;
+  color: #4f46e5;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.09);
+}
+
+/* Infinite Dot-Grid Canvas */
+.solvely-canvas-viewport {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  background-color: #ffffff;
+  background-image: radial-gradient(circle, #cbd5e1 1.15px, transparent 1.15px);
+  user-select: none;
+  touch-action: none;
+}
+
+.solvely-canvas-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.solvely-canvas-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4000px;
+  height: 4000px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.solvely-canvas-world.is-auto-camera {
+  transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-board-item-id] {
+  transition: top 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Empty Hero */
+.solvely-empty-hero {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  max-width: 560px;
+  padding: 28px 32px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 18px 48px -18px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+}
+
+.solvely-empty-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #4f46e5;
+  background: #eef2ff;
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+
+.solvely-empty-hero h1 {
+  margin: 0 0 10px;
+  font-family: 'Patrick Hand', cursive;
+  font-size: 36px;
+  line-height: 1.15;
+  color: #0f172a;
+}
+
+.solvely-empty-hero p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #475569;
+}
+
+/* Handwriting Text (Clean Instant Whiteboard Note) */
+.solvely-handwriting {
+  position: absolute;
+  font-family: 'Patrick Hand', cursive;
+  line-height: 1.42;
+  width: 500px;
+  max-width: 520px;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
+  letter-spacing: 0.01em;
+}
+
+.solvely-handwriting.is-instant-appear {
+  animation: card-pop-in 260ms ease-out;
+}
+
+.solvely-handwriting-content.is-underlined {
+  text-decoration: underline;
+  text-decoration-thickness: 2.5px;
+  text-underline-offset: 6px;
+  text-decoration-color: currentColor;
+}
+
+.solvely-pencil-caret {
+  display: inline-flex;
+  vertical-align: text-bottom;
+  margin-left: 3px;
+  transform-origin: bottom left;
+  transition: opacity 380ms ease;
+  pointer-events: none;
+}
+
+.solvely-pencil-caret.is-writing {
+  opacity: 1;
+  animation: pencil-wiggle 0.35s ease-in-out infinite alternate;
+}
+
+.solvely-pencil-caret.is-ready-wait {
+  opacity: 0.72;
+  animation: pencil-wait-pulse 1.05s ease-in-out infinite;
+}
+
+.solvely-pencil-caret.is-hidden {
+  opacity: 0;
+}
+
+@keyframes pencil-wiggle {
+  0% {
+    transform: translate(0px, -2px) rotate(-6deg);
+  }
+  100% {
+    transform: translate(2px, 1px) rotate(4deg);
+  }
+}
+
+@keyframes pencil-wait-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translateY(-1px) rotate(-4deg);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translateY(-4px) rotate(-2deg);
+  }
+}
+
+/* Diagram Card with Shimmer & Fade-in */
+.solvely-diagram-card {
+  position: absolute;
+  margin: 0;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 18px;
+  box-shadow: 0 12px 30px -12px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+  animation: card-pop-in 360ms ease-out;
+}
+
+.solvely-diagram-frame {
+  position: relative;
+  width: 100%;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.solvely-diagram-shimmer {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(110deg, #f1f5f9 8%, #e2e8f0 18%, #f1f5f9 33%);
+  background-size: 200% 100%;
+  animation: shimmer-slide 1.4s linear infinite;
+}
+
+.solvely-shimmer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(79, 70, 229, 0.2);
+  color: #4f46e5;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+}
+
+.solvely-diagram-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: fade-in-img 480ms ease-out;
+}
+
+.solvely-diagram-error {
+  padding: 20px;
+  text-align: center;
+  color: #b91c1c;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.solvely-diagram-caption {
+  padding: 10px 14px;
+  font-family: 'Patrick Hand', cursive;
+  font-size: 18px;
+  color: #334155;
+  text-align: center;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+
+/* Whiteboard Structured Table */
+.solvely-board-table-card {
+  position: absolute;
+  width: 520px;
+  min-width: 420px;
+  max-width: 560px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 16px;
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.13);
+  overflow: hidden;
+  animation: card-pop-in 380ms ease-out;
+}
+
+.solvely-board-table-title {
+  padding: 11px 16px;
+  font-family: 'Patrick Hand', cursive;
+  font-size: 22px;
+  font-weight: 700;
+  color: #4f46e5;
+  background: #eef2ff;
+  border-bottom: 1px solid #c7d2fe;
+}
+
+.solvely-board-table-wrap {
+  overflow-x: auto;
+}
+
+.solvely-board-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.solvely-board-table th {
+  text-align: left;
+  padding: 10px 14px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-weight: 700;
+  border-bottom: 1.5px solid #e2e8f0;
+}
+
+.solvely-board-table td {
+  padding: 9px 14px;
+  color: #334155;
+  border-bottom: 1px solid #f1f5f9;
+  line-height: 1.45;
+  vertical-align: top;
+}
+
+.solvely-board-table tbody tr:nth-child(even) {
+  background: #fcfdff;
+}
+
+.solvely-board-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Animated Blue Highlight Box */
+.solvely-highlight-box {
+  position: absolute;
+  border: 3px solid #2563eb;
+  border-radius: 16px;
+  background: rgba(37, 99, 235, 0.08);
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.14);
+  pointer-events: none;
+  animation: highlight-pulse 1.5s ease-in-out infinite;
+}
+
+.solvely-highlight-label {
+  position: absolute;
+  top: -15px;
+  left: 14px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.35);
+}
+
+/* Interactive Choice / Quiz Card */
+.solvely-quiz-card {
+  position: absolute;
+  width: 500px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 2px solid #c7d2fe;
+  box-shadow: 0 16px 36px -14px rgba(79, 70, 229, 0.22);
+  animation: card-pop-in 380ms ease-out;
+}
+
+.solvely-quiz-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #4f46e5;
+  margin-bottom: 8px;
+}
+
+.solvely-quiz-question {
+  margin: 0 0 14px;
+  font-family: 'Patrick Hand', cursive;
+  font-size: 23px;
+  line-height: 1.3;
+  color: #0f172a;
+}
+
+.solvely-quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solvely-quiz-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+}
+
+.solvely-quiz-option:hover:not(:disabled) {
+  border-color: #4f46e5;
+  background: #eef2ff;
+  color: #312e81;
+  transform: translateX(3px);
+}
+
+.solvely-quiz-option.is-selected {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.solvely-quiz-option:disabled:not(.is-selected) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Bottom Fixed Stack (Subtitle + Chat Input) */
+.solvely-bottom-stack {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 600;
+  width: min(820px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.solvely-error-banner {
+  width: 100%;
+  max-width: 100%;
+}
+
+.solvely-subtitle-bar {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.9);
+  backdrop-filter: blur(14px);
+  color: #f8fafc;
+  box-shadow: 0 14px 32px -10px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solvely-subtitle-bar.is-processing {
+  border: 1px solid rgba(129, 140, 248, 0.45);
+}
+
+.solvely-progress-shimmer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(99, 102, 241, 0.18);
+  overflow: hidden;
+}
+
+.solvely-progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, #818cf8, #38bdf8, transparent);
+  animation: solvely-shimmer-slide 1.15s ease-in-out infinite;
+}
+
+@keyframes solvely-shimmer-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.solvely-processing-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.28);
+  border: 1px solid rgba(129, 140, 248, 0.55);
+  color: #e0e7ff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.solvely-speaking-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.solvely-feedback-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.solvely-ctrl-icon.is-down:hover {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.solvely-feedback-thanks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #a7f3d0;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.solvely-feedback-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.96);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+}
+
+.solvely-feedback-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fecaca;
+}
+
+.solvely-feedback-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+}
+
+.solvely-feedback-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.solvely-feedback-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.solvely-feedback-chip.is-selected {
+  background: rgba(239, 68, 68, 0.26);
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+.solvely-feedback-input-row {
+  display: flex;
+  gap: 6px;
+}
+
+.solvely-feedback-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.solvely-feedback-input:focus {
+  border-color: #818cf8;
+}
+
+.solvely-feedback-submit {
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: none;
+  background: #ef4444;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.solvely-feedback-submit:hover {
+  background: #dc2626;
+}
+
+.solvely-subtitle-bar.is-compact {
+  padding: 7px 10px;
+  gap: 0;
+}
+
+.solvely-subtitle-bar.is-compact .solvely-subtitle-controls {
+  padding-top: 0;
+  border-top: none;
+}
+
+.solvely-subtitle-text-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.solvely-step-pill {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.25);
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.solvely-subtitle-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #f1f5f9;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.solvely-subtitle-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.solvely-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.solvely-ctrl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.solvely-ctrl-btn.primary {
+  background: #4f46e5;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+.solvely-ctrl-btn.primary:hover:not(:disabled) {
+  background: #4338ca;
+}
+
+.solvely-ctrl-btn.active {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+.solvely-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.solvely-ctrl-icon {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.solvely-ctrl-icon + .solvely-ctrl-icon {
+  margin-left: 0;
+}
+
+.solvely-ctrl-icon.is-active {
+  background: rgba(99, 102, 241, 0.32);
+  border-color: rgba(129, 140, 248, 0.65);
+  color: #e0e7ff;
+}
+
+.solvely-ctrl-icon.is-muted {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+/* Chat Input Bar */
+.solvely-chat-dock {
+  pointer-events: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solvely-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.solvely-suggestion-chip {
+  border: 1px solid rgba(79, 70, 229, 0.22);
+  background: rgba(255, 255, 255, 0.94);
+  color: #3730a3;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.solvely-suggestion-chip:hover {
+  background: #eef2ff;
+  transform: translateY(-1px);
+}
+
+.solvely-chat-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-floating);
+}
+
+.solvely-new-topic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(79, 70, 229, 0.25);
+  background: #eef2ff;
+  color: #3730a3;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.solvely-new-topic-btn:hover:not(:disabled) {
+  background: #e0e7ff;
+  border-color: rgba(79, 70, 229, 0.45);
+  transform: translateY(-1px);
+}
+
+.solvely-new-topic-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.solvely-mic-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: #f1f5f9;
+  color: #334155;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.solvely-mic-btn.is-listening {
+  background: #fee2e2;
+  color: #dc2626;
+  border-color: rgba(239, 68, 68, 0.4);
+  animation: pulse-ring 1.2s infinite;
+}
+
+.solvely-chat-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  padding: 6px 4px;
+}
+
+.solvely-send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+  transition: opacity 0.16s ease, transform 0.12s ease;
+}
+
+.solvely-send-btn.is-followup {
+  background: linear-gradient(135deg, #059669, #0d9488);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+}
+
+.solvely-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.solvely-spin,
+.spin {
+  animation: spin-360 1s linear infinite;
+}
+
+.solvely-spin-soft {
+  animation: spin-360 2.4s linear infinite;
+}
+
+@keyframes spin-360 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shimmer-slide {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes fade-in-img {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes card-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes highlight-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(37, 99, 235, 0.26);
+  }
+}
+
+/* =====================================================================
+ * Socratic Thinking Card & Stage Styles
+ * ===================================================================== */
+
+.solvely-step-pill.is-socratic-wait {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+}
+
+.solvely-stage-pill {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-size: 11px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.solvely-socratic-card {
+  position: absolute;
+  width: 500px;
+  padding: 18px 20px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #fffdf7 0%, #ffffff 100%);
+  border: 2px solid #f59e0b;
+  box-shadow: 0 18px 40px -16px rgba(245, 158, 11, 0.28), 0 4px 14px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: card-pop-in 380ms ease-out;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.solvely-socratic-card.is-resolved {
+  border-color: #10b981;
+  background: linear-gradient(180deg, #f0fdf9 0%, #ffffff 100%);
+  box-shadow: 0 12px 28px -14px rgba(16, 185, 129, 0.25);
+}
+
+.solvely-socratic-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.solvely-socratic-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.solvely-socratic-badge.type-prediction {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.solvely-socratic-badge.type-reasoning {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.solvely-socratic-badge.type-what_if {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+
+.solvely-socratic-badge.type-feynman {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.solvely-socratic-done-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.solvely-socratic-question {
+  margin: 0;
+  font-family: 'Patrick Hand', cursive;
+  font-size: 24px;
+  line-height: 1.32;
+  color: #0f172a;
+}
+
+.solvely-socratic-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solvely-hint-bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.45;
+  animation: card-pop-in 240ms ease-out;
+}
+
+.solvely-socratic-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solvely-socratic-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solvely-turn-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.72;
+  margin-bottom: 2px;
+}
+
+.solvely-turn-student {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.solvely-turn-student p,
+.solvely-turn-tutor p {
+  margin: 0;
+}
+
+.solvely-turn-tutor {
+  align-self: flex-start;
+  max-width: 95%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.48;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.solvely-turn-tutor.verdict-strong {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.solvely-turn-tutor.verdict-partial,
+.solvely-turn-tutor.verdict-misconception,
+.solvely-turn-tutor.verdict-stuck {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #78350f;
+}
+
+.solvely-probing-q {
+  margin-top: 6px !important;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.solvely-socratic-takeaway {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.solvely-hypotheses-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.solvely-hypothesis-pill {
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.solvely-hypothesis-pill:hover:not(:disabled) {
+  background: #fef3c7;
+  transform: translateY(-1px);
+}
+
+.solvely-socratic-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+}
+
+.solvely-socratic-form:focus-within {
+  border-color: #f59e0b;
+  background: #ffffff;
+}
+
+.solvely-socratic-mic {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: none;
+  background: #f1f5f9;
+  color: #334155;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.solvely-socratic-mic.is-listening {
+  background: #fee2e2;
+  color: #dc2626;
+  animation: pulse-ring 1.2s infinite;
+}
+
+.solvely-socratic-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: #0f172a;
+  padding: 5px 4px;
+}
+
+.solvely-socratic-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.solvely-socratic-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.solvely-socratic-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.solvely-hint-trigger,
+.solvely-reveal-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
+}
+
+.solvely-hint-trigger {
+  color: #b45309;
+}
+
+.solvely-hint-trigger:hover:not(:disabled) {
+  background: #fef3c7;
+}
+
+.solvely-reveal-trigger {
+  color: #64748b;
+  margin-left: auto;
+}
+
+.solvely-reveal-trigger:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* =====================================================================
+ * Hands-Free Voice Chat Toggle & Noise Gate Shield Bar
+ * ===================================================================== */
+
+.voice-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  color: #334155;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.voice-chat-toggle:hover:not(:disabled) {
+  background: #eef2ff;
+  border-color: rgba(79, 70, 229, 0.35);
+  color: #4338ca;
+}
+
+.voice-chat-toggle.is-on {
+  background: #10b981;
+  border-color: #059669;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+
+.voice-chat-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.voice-auto-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  color: #64748b;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+.voice-auto-toggle.is-on {
+  background: #eef2ff;
+  border-color: rgba(79, 70, 229, 0.4);
+  color: #4338ca;
+}
+
+.voice-shield-bar {
+  pointer-events: auto;
+  width: 100%;
+  padding: 8px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 10px 26px -10px rgba(15, 23, 42, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.voice-shield-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.voice-shield-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.voice-shield-badge.is-ready {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.voice-shield-badge.is-shielded {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+}
+
+.noise-gate-meter {
+  position: relative;
+  flex: 1;
+  min-width: 110px;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.noise-gate-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #94a3b8;
+  transition: width 65ms linear, background-color 0.14s ease;
+}
+
+.noise-gate-fill.is-passing {
+  background: linear-gradient(90deg, #10b981, #22c55e);
+}
+
+.noise-gate-marker {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  background: #ef4444;
+  box-shadow: 0 0 4px rgba(239, 68, 68, 0.7);
+  transition: left 180ms ease;
+}
+
+.voice-shield-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.noise-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.noise-slider-label input[type='range'] {
+  width: 78px;
+  accent-color: #ef4444;
+  cursor: pointer;
+}
+
+.noise-slider-val {
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.voice-feedback-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4338ca;
+  background: #eef2ff;
+  padding: 3px 9px;
+  border-radius: 999px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =====================================================================
+ * MathCard, Diagram Source Label, Archetype & Cache Pills
+ * ===================================================================== */
+
+.solvely-diagram-source {
+  margin-top: 3px;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.01em;
+}
+
+.solvely-math-card {
+  position: absolute;
+  border-radius: 16px;
+  box-shadow: 0 12px 28px -12px rgba(37, 99, 235, 0.2);
+  overflow: hidden;
+  animation: card-pop-in 360ms ease-out;
+}
+
+.solvely-math-shimmer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 120px;
+  padding: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2563eb;
+  background: linear-gradient(110deg, #eff6ff 8%, #dbeafe 18%, #eff6ff 33%);
+  background-size: 200% 100%;
+  animation: shimmer-slide 1.3s linear infinite;
+}
+
+.solvely-math-img {
+  display: block;
+  object-fit: contain;
+  animation: fade-in-img 360ms ease-out;
+}
+
+.solvely-archetype-pill {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.solvely-cache-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #fef08a;
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+
+/* =====================================================================
+ * PAI Quran Ayah Card (EQuran.id v2 + Per-Ayah Qari Audio)
+ * ===================================================================== */
+.solvely-quran-card {
+  position: absolute;
+  width: 540px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #f0fdf7 0%, #ffffff 100%);
+  border: 2px solid #10b981;
+  box-shadow: 0 16px 36px -14px rgba(5, 150, 105, 0.24), 0 4px 12px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  animation: card-pop-in 380ms ease-out;
+}
+
+.solvely-quran-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #065f46, #047857);
+  color: #ffffff;
+}
+
+.solvely-quran-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.solvely-quran-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ecfdf5;
+}
+
+.solvely-quran-meaning {
+  font-size: 11.5px;
+  color: #a7f3d0;
+  font-style: italic;
+}
+
+.solvely-quran-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.solvely-quran-toggle {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(236, 253, 245, 0.72);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.solvely-quran-toggle.is-on {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.48);
+  color: #ffffff;
+}
+
+.solvely-quran-qari-select {
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.solvely-quran-qari-select option {
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.solvely-quran-play-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: #f59e0b;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.solvely-quran-play-all:hover {
+  background: #d97706;
+  transform: translateY(-1px);
+}
+
+.solvely-quran-play-all.is-playing {
+  background: #dc2626;
+}
+
+.solvely-quran-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #047857;
+}
+
+.solvely-quran-ayah-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.solvely-quran-ayah-row {
+  padding: 14px 18px;
+  border-bottom: 1px solid #d1fae5;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.solvely-quran-ayah-row:last-child {
+  border-bottom: none;
+}
+
+.solvely-quran-ayah-row.is-reciting {
+  background: #ecfdf5;
+  box-shadow: inset 4px 0 0 #059669;
+}
+
+.solvely-quran-ayah-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.solvely-quran-ayah-num {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.solvely-quran-ayah-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #a7f3d0;
+  background: #ffffff;
+  color: #047857;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.solvely-quran-ayah-btn:hover {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+
+.solvely-quran-ayah-btn.is-playing {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.solvely-quran-arabic {
+  margin: 4px 0 10px;
+  font-family: 'Amiri', 'Traditional Arabic', serif;
+  font-size: 27px;
+  line-height: 2.15;
+  text-align: right;
+  color: #0f172a;
+  font-weight: 400;
+}
+
+.solvely-quran-latin {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #047857;
+  font-style: italic;
+}
+
+.solvely-quran-translation {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.solvely-quran-note {
+  padding: 10px 16px;
+  background: #fffbeb;
+  border-top: 1px solid #fde68a;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #92400e;
+}
+
+
+/* Voice Utterance Buffer Preview Row */
+.voice-pending-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(16, 185, 129, 0.35);
+}
+
+.voice-pending-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.voice-pending-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.voice-pending-text {
+  font-size: 12.5px;
+  color: #065f46;
+  line-height: 1.4;
+}
+
+.voice-autosend-hint {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.voice-autosend-hint.is-thinking {
+  color: #b45309;
+}
+
+.voice-autosend-hint.is-countdown {
+  color: #047857;
+}
+
+.voice-autosend-hint.is-listening {
+  color: #4f46e5;
+}
+
+.voice-countdown-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.voice-countdown-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  animation-name: voice-countdown-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.voice-countdown-fill.is-countdown {
+  background: linear-gradient(90deg, #10b981, #059669);
+}
+
+.voice-countdown-fill.is-thinking {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+}
+
+@keyframes voice-countdown-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.voice-pending-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.voice-pending-extend,
+.voice-pending-send,
+.voice-pending-cancel {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.voice-pending-extend {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.voice-pending-extend:hover {
+  background: #fde68a;
+}
+
+.voice-pending-send {
+  background: #059669;
+  color: #ffffff;
+}
+
+.voice-pending-send:hover {
+  background: #047857;
+}
+
+.voice-pending-cancel {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.voice-pending-cancel:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+
+/* =====================================================================
+ * Mobile & Small Screen Optimizations (360px - 640px)
+ * ===================================================================== */
+@media (max-width: 640px) {
+  .top-status-bar {
+    top: max(8px, env(safe-area-inset-top));
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 6px 9px;
+    gap: 6px;
+    border-radius: 18px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .brand-chip,
+  .status-indicator {
+    display: none;
+  }
+
+  .mode-tab {
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  .voice-chat-toggle,
+  .voice-auto-toggle {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+
+  .voice-select {
+    flex: 1 1 100%;
+    max-width: 100%;
+    font-size: 11.5px;
+    padding: 4px 10px;
+  }
+
+  .solvely-empty-hero {
+    top: 42%;
+    width: calc(100vw - 28px);
+    padding: 20px 18px;
+    border-radius: 20px;
+  }
+
+  .solvely-empty-hero h1 {
+    font-size: 26px;
+  }
+
+  .solvely-empty-hero p {
+    font-size: 13px;
+  }
+
+  .solvely-bottom-stack {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: calc(100vw - 14px);
+    gap: 6px;
+  }
+
+  .voice-shield-bar {
+    padding: 6px 10px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+
+  .voice-shield-left {
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .voice-shield-badge {
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+
+  .voice-shield-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .noise-slider-label {
+    font-size: 11px;
+  }
+
+  .voice-pending-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .voice-pending-text {
+    font-size: 11.5px;
+  }
+
+  .solvely-subtitle-bar {
+    padding: 8px 10px;
+    border-radius: 14px;
+    gap: 7px;
+  }
+
+  .solvely-subtitle-text-row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .solvely-step-pill,
+  .solvely-stage-pill,
+  .solvely-archetype-pill,
+  .solvely-cache-pill {
+    font-size: 10px;
+    padding: 2px 7px;
+    margin-top: 0;
+  }
+
+  .solvely-subtitle-text {
+    flex: 1 1 100%;
+    font-size: 12.5px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .solvely-subtitle-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 5px;
+    padding-top: 5px;
+  }
+
+  .solvely-subtitle-controls::-webkit-scrollbar {
+    display: none;
+  }
+
+  .solvely-ctrl-btn {
+    flex-shrink: 0;
+    padding: 5px 9px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  .solvely-ctrl-icon {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    margin-left: 0;
+  }
+
+  .solvely-suggestions {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .solvely-suggestions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .solvely-suggestion-chip {
+    flex-shrink: 0;
+    font-size: 11.5px;
+    padding: 5px 10px;
+  }
+
+  .solvely-chat-form {
+    padding: 5px 6px;
+    gap: 5px;
+  }
+
+  .solvely-new-topic-btn {
+    padding: 7px 9px;
+    font-size: 11.5px;
+  }
+
+  .solvely-mic-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .solvely-chat-input {
+    font-size: 13.5px;
+    min-width: 0;
+  }
+
+  .solvely-send-btn {
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .solvely-new-topic-btn span {
+    display: none;
+  }
+
+  .solvely-new-topic-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+
+/* =====================================================================
+ * Unified Voice-First Dock & Pure Discussion Socratic Card Styles
+ * ===================================================================== */
+.solvely-socratic-card.is-listening-turn {
+  border-color: #10b981;
+  box-shadow: 0 18px 40px -14px rgba(16, 185, 129, 0.3), 0 0 0 4px rgba(16, 185, 129, 0.12);
+}
+
+.solvely-socratic-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.solvely-socratic-live-pill.is-listening {
+  background: #d1fae5;
+  color: #047857;
+  animation: pulse-ring 1.6s ease-in-out infinite;
+}
+
+.solvely-socratic-live-pill.is-evaluating {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.solvely-turn-student.is-live-draft {
+  background: #ecfdf5;
+  border: 1.5px dashed #34d399;
+  color: #065f46;
+}
+
+.solvely-socratic-voice-cue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #92400e;
+}
+
+.solvely-socratic-card.is-listening-turn .solvely-socratic-voice-cue {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.solvely-voice-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.25);
+  animation: pulse-ring 1.3s infinite;
+}
+
+/* Socratic Quick-Action Strip above Unified Dock */
+.solvely-socratic-dock-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.solvely-dock-chip {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.solvely-dock-chip:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.solvely-dock-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.solvely-dock-chip.is-hypothesis {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.solvely-dock-chip.is-hypothesis:hover:not(:disabled) {
+  background: #fef3c7;
+}
+
+.solvely-dock-chip.is-hint {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #3730a3;
+}
+
+.solvely-dock-chip.is-hint:hover:not(:disabled) {
+  background: #e0e7ff;
+}
+
+.solvely-dock-chip.is-reveal {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.solvely-dock-chip.is-reveal:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* Unified Voice-First Dock Shell */
+.solvely-unified-dock {
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-floating);
+  overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.solvely-unified-dock.is-socratic-turn {
+  border-color: #f59e0b;
+  box-shadow: 0 14px 34px -10px rgba(245, 158, 11, 0.28), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.solvely-unified-dock.is-voice-active {
+  border-color: #10b981;
+  box-shadow: 0 14px 34px -10px rgba(16, 185, 129, 0.28), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.solvely-unified-dock .solvely-chat-form {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.solvely-dock-voice-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px 6px;
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.solvely-dock-voice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-shield-badge.is-socratic-ready {
+  background: #d1fae5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+}
+
+.solvely-dock-meter-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  max-width: 290px;
+}
+
+.voice-countdown-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: #d1fae5;
+  overflow: hidden;
+}
+
+.voice-countdown-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #10b981, #059669);
+  transform-origin: left center;
+  animation-name: voice-countdown-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes voice-countdown-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Primary Voice Orb Button in Unified Dock */
+.solvely-voice-orb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-subtle);
+  background: #f1f5f9;
+  color: #334155;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.solvely-voice-orb:hover:not(:disabled) {
+  background: #eef2ff;
+  border-color: #6366f1;
+  color: #4338ca;
+  transform: scale(1.04);
+}
+
+.solvely-voice-orb.is-listening {
+  background: linear-gradient(135deg, #10b981, #059669);
+  border-color: #059669;
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22);
+  animation: pulse-ring 1.4s infinite;
+}
+
+.solvely-voice-orb.is-paused-auto {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
+.solvely-voice-orb:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.solvely-send-btn.is-socratic {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.32);
+}
+
+@media (max-width: 640px) {
+  .solvely-socratic-dock-strip {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .solvely-socratic-dock-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .solvely-dock-chip {
+    flex-shrink: 0;
+    font-size: 11.5px;
+    padding: 5px 10px;
+  }
+
+  .solvely-unified-dock {
+    border-radius: 18px;
+  }
+
+  .solvely-dock-voice-strip {
+    padding: 6px 9px 5px;
+  }
+
+  .solvely-voice-orb {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+
+/* Adaptive Mastery Socratic Badges & Retry Button */
+.solvely-socratic-card.is-needs-review {
+  border-color: #f59e0b;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+  box-shadow: 0 12px 28px -14px rgba(245, 158, 11, 0.25);
+}
+
+.solvely-socratic-badge.type-remedial {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
+.solvely-socratic-review-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.solvely-socratic-review-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.solvely-socratic-retry-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #f59e0b;
+  background: #ffffff;
+  color: #b45309;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.solvely-socratic-retry-btn:hover {
+  background: #f59e0b;
+  color: #ffffff;
+}
+
+.solvely-turn-tutor.is-compact {
+  padding: 6px 10px;
+}
+
+
+/* =====================================================================
+ * Floating Sticky Reference Dock (Quran Ayah / Diagram Overlay)
+ * ===================================================================== */
+.solvely-floating-ref {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 590;
+  width: min(620px, calc(100vw - 24px));
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid #10b981;
+  box-shadow: 0 12px 30px -10px rgba(5, 150, 105, 0.25), 0 4px 12px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.solvely-floating-ref.is-diagram {
+  border-color: #6366f1;
+  box-shadow: 0 12px 30px -10px rgba(79, 70, 229, 0.24), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.solvely-floating-ref-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: linear-gradient(135deg, #065f46, #047857);
+  color: #ffffff;
+}
+
+.solvely-floating-ref.is-diagram .solvely-floating-ref-bar {
+  background: linear-gradient(135deg, #4338ca, #2563eb);
+}
+
+.solvely-floating-ref-toggle {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 0;
+  min-width: 0;
+  text-align: left;
+}
+
+.solvely-floating-ref-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.solvely-floating-ref-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.solvely-floating-ref-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.solvely-ref-icon-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.solvely-ref-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.solvely-ref-counter {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 3px;
+  color: #ecfdf5;
+}
+
+.solvely-ref-pill-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ecfdf5;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.solvely-ref-pill-btn.is-on {
+  background: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.solvely-ref-audio-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: none;
+  background: #f59e0b;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.solvely-ref-audio-btn.is-playing {
+  background: #dc2626;
+}
+
+.solvely-floating-ref-body {
+  padding: 10px 14px 12px;
+  background: linear-gradient(180deg, #f0fdf7 0%, #ffffff 100%);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.solvely-floating-ref-body.is-img {
+  background: #ffffff;
+  display: flex;
+  justify-content: center;
+  max-height: 240px;
+}
+
+.solvely-floating-ref-arabic {
+  margin: 0 0 6px;
+  font-family: 'Amiri', 'Traditional Arabic', serif;
+  font-size: 25px;
+  line-height: 2.05;
+  text-align: right;
+  color: #0f172a;
+}
+
+.solvely-floating-ref-latin {
+  margin: 0;
+  font-size: 12px;
+  color: #047857;
+  font-style: italic;
+}
+
+.solvely-floating-ref-trans {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.solvely-floating-ref-img {
+  max-width: 100%;
+  max-height: 210px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+@media (max-width: 640px) {
+  .solvely-floating-ref {
+    top: calc(max(8px, env(safe-area-inset-top)) + 48px);
+    width: calc(100vw - 16px);
+    border-radius: 14px;
+  }
+
+  .solvely-floating-ref-bar {
+    padding: 6px 9px;
+  }
+
+  .solvely-floating-ref-toggle {
+    font-size: 11.5px;
+  }
+
+  .solvely-floating-ref-arabic {
+    font-size: 22px;
+    line-height: 1.95;
+  }
+}

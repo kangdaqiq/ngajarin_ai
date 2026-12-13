@@ -1,0 +1,79 @@
+import { Type, type Schema } from '@google/genai';
+
+export const LESSON_JSON_CONTRACT = `Kembalikan HANYA JSON object valid dengan struktur persis berikut:
+{
+  "topicTitle": "string (judul ringkas topik dalam Bahasa Indonesia)",
+  "archetype": "visual_anatomy" | "math_derivation" | "comparison" | "concept_process" | "quick_qa",
+  "keywords": ["kata kunci 1", "kata kunci 2", "kata kunci 3"],
+  "steps": [
+    {
+      "stepId": "step-1",
+      "narration": "Penjelasan lisan guru (Bahasa Indonesia santai, ceria, natural, tanpa markdown; 1-2 kalimat untuk pembuka/transisi, 3-5 kalimat bila sedang menjelaskan isi tabel, rumus, atau rincian daftar poin agar semua poin di papan benar-benar dijelaskan!)",
+      "cameraFocus": { "x": 380, "y": 140, "zoom": 1.0 },
+      "action":
+        | { "type": "write_handwriting", "id": "hw-1", "text": "...", "x": 160, "y": 60, "fontSize": 30, "color": "#4f46e5", "isBold": true, "underline": true }
+        | { "type": "generate_diagram", "id": "diag-1", "searchQuery": "concise English textbook diagram query e.g. Cell nucleus diagram", "prompt": "Detailed English scientific diagram description", "caption": "Keterangan Bahasa Indonesia", "x": 640, "y": 120, "width": 440, "height": 340 }
+        | { "type": "render_math", "id": "math-1", "title": "Judul Rumus/Matriks", "latex": "A = \\\\begin{bmatrix} a & b \\\\\\\\ c & d \\\\end{bmatrix}", "caption": "Keterangan singkat rumus", "x": 160, "y": 180, "color": "blue" }
+        | { "type": "draw_table", "id": "tbl-1", "title": "Judul Tabel Perbandingan", "headers": ["Aspek", "Poin A", "Poin B"], "rows": [["Isi 1", "A1", "B1"]], "x": 160, "y": 240 }
+        | { "type": "quran_ayah", "id": "quran-1", "surah": 1, "ayah": 1, "endAyah": 3, "qari": "05", "highlightNote": "Catatan tajwid/makna singkat (opsional)", "autoRecite": true, "x": 160, "y": 160 }
+        | { "type": "highlight_box", "targetId": "diag-1", "region": "full", "targetX": 630, "targetY": 120, "width": 440, "height": 170, "label": "Bagian Penting" }
+        | { "type": "socratic_prompt", "id": "soc-1", "x": 160, "y": 240, "promptType": "prediction" | "reasoning" | "what_if" | "feynman", "question": "Pertanyaan pemantik nalar?", "targetConcept": "Konsep kunci yang ingin ditemukan siswa", "hints": ["Petunjuk 1 arahkan ke petunjuk visual/rumus", "Petunjuk 2 analogi sehari-hari"], "quickHypotheses": ["Prediksi A", "Prediksi B"], "revealSummary": "Ringkasan jawaban bila dibuka" }
+        | { "type": "show_choice_card", "id": "choice-1", "x": 160, "y": 540, "question": "Mau lanjut ke bagian mana?", "options": [{ "label": "Pilihan 1", "nextPrompt": "Jelaskan lebih dalam ..." }, { "label": "Pilihan 2", "nextPrompt": "Beri contoh soal ..." }] }
+    }
+  ]
+}`;
+
+export const LESSON_PLAN_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    topicTitle: { type: Type.STRING },
+    archetype: {
+      type: Type.STRING,
+      enum: ['visual_anatomy', 'math_derivation', 'comparison', 'concept_process', 'quick_qa'],
+    },
+    keywords: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    steps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          stepId: { type: Type.STRING },
+          narration: { type: Type.STRING },
+          cameraFocus: {
+            type: Type.OBJECT,
+            properties: {
+              x: { type: Type.NUMBER },
+              y: { type: Type.NUMBER },
+              zoom: { type: Type.NUMBER },
+            },
+            required: ['x', 'y', 'zoom'],
+          },
+          action: {
+            type: Type.OBJECT,
+            properties: {
+              type: {
+                type: Type.STRING,
+                enum: [
+                  'write_handwriting',
+                  'generate_diagram',
+                  'render_math',
+                  'draw_table',
+                  'quran_ayah',
+                  'highlight_box',
+                  'socratic_prompt',
+                  'show_choice_card',
+                ],
+              },
+            },
+            required: ['type'],
+          },
+        },
+        required: ['stepId', 'narration', 'cameraFocus', 'action'],
+      },
+    },
+  },
+  required: ['topicTitle', 'archetype', 'keywords', 'steps'],
+};

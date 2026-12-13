@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+server/.cache/
+server/models/
+*.onnx
+*.mp4
+*.log
+.DS_Store
