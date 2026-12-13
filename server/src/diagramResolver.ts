@@ -1,9 +1,15 @@
 import { type Part } from '@google/genai';
 import {
   getCachedImage,
+  mergeCachedImagePartAnchors,
   saveCachedImage,
   type CachedImageEntry,
 } from './cacheStore.js';
+import {
+  groundDiagramPartsWithVision,
+  normalizePartAnchorKey,
+  type DiagramPartAnchor,
+} from './diagramVisionGrounder.js';
 import {
   GEMINI_FAST_UTILITY_MODELS,
   GEMINI_RASTER_IMAGE_MODELS,
@@ -16,6 +22,7 @@ export interface ResolveDiagramInput {
   prompt: string;
   searchQuery?: string;
   caption?: string;
+  highlightLabels?: string[];
   width?: number;
   height?: number;
   forceRefresh?: boolean;
@@ -429,6 +436,39 @@ async function tryWikimediaDiagram(
   }
 }
 
+async function attachVisionPartAnchors(
+  apiKey: string,
+  cacheKey: string,
+  entry: CachedImageEntry,
+  highlightLabels?: string[],
+  caption?: string
+): Promise<Record<string, DiagramPartAnchor> | undefined> {
+  const existing: Record<string, DiagramPartAnchor> = { ...(entry.partAnchors ?? {}) };
+  if (!highlightLabels || highlightLabels.length === 0) {
+    return Object.keys(existing).length > 0 ? existing : undefined;
+  }
+
+  const missingLabels = highlightLabels.filter((raw) => {
+    const key = normalizePartAnchorKey(raw);
+    return Boolean(key) && !existing[key];
+  });
+
+  if (missingLabels.length > 0) {
+    const detected = await groundDiagramPartsWithVision(apiKey, {
+      dataUrl: entry.dataUrl,
+      mimeType: entry.mimeType,
+      caption,
+      labels: missingLabels,
+    });
+    if (Object.keys(detected).length > 0) {
+      Object.assign(existing, detected);
+      await mergeCachedImagePartAnchors(cacheKey, detected);
+    }
+  }
+
+  return Object.keys(existing).length > 0 ? existing : undefined;
+}
+
 export async function resolveEducationalDiagram(
   apiKey: string,
   input: ResolveDiagramInput
@@ -440,7 +480,14 @@ export async function resolveEducationalDiagram(
   if (!input.forceRefresh) {
     const cached = await getCachedImage(cacheKey);
     if (cached) {
-      return { ...cached, width, height, fromCache: true };
+      const partAnchors = await attachVisionPartAnchors(
+        apiKey,
+        cacheKey,
+        cached,
+        input.highlightLabels,
+        input.caption
+      );
+      return { ...cached, width, height, partAnchors, fromCache: true };
     }
   }
 
@@ -448,7 +495,14 @@ export async function resolveEducationalDiagram(
   const tier1 = await tryGeminiRasterImage(apiKey, input.prompt, width, height);
   if (tier1) {
     await saveCachedImage(cacheKey, tier1);
-    return { ...tier1, fromCache: false };
+    const partAnchors = await attachVisionPartAnchors(
+      apiKey,
+      cacheKey,
+      tier1,
+      input.highlightLabels,
+      input.caption
+    );
+    return { ...tier1, partAnchors, fromCache: false };
   }
 
   // Tier 2: Title-targeted Wikimedia Commons Textbook Drawings + Multimodal Gemini Vision Quality Gate
@@ -462,7 +516,14 @@ export async function resolveEducationalDiagram(
   );
   if (tier2) {
     await saveCachedImage(cacheKey, tier2);
-    return { ...tier2, fromCache: false };
+    const partAnchors = await attachVisionPartAnchors(
+      apiKey,
+      cacheKey,
+      tier2,
+      input.highlightLabels,
+      input.caption
+    );
+    return { ...tier2, partAnchors, fromCache: false };
   }
 
   // Tier 3: Upgraded High-Precision SVG Fallback
@@ -484,5 +545,12 @@ export async function resolveEducationalDiagram(
   };
 
   await saveCachedImage(cacheKey, tier3);
-  return { ...tier3, fromCache: false };
+  const partAnchors = await attachVisionPartAnchors(
+    apiKey,
+    cacheKey,
+    tier3,
+    input.highlightLabels,
+    input.caption
+  );
+  return { ...tier3, partAnchors, fromCache: false };
 }

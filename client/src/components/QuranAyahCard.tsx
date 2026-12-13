@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, BookOpen, Play, Square, Volume2 } from 'lucide-react';
 import type { QuranAyahCanvasItem } from '../types/lesson';
+import { VoiceEqualizer } from './VoiceEqualizer';
 
 export const QURAN_QARI_LIST = [
   { id: '05', label: 'Al-Afasi' },
@@ -30,6 +31,9 @@ export function QuranAyahCard({
 }: QuranAyahCardProps) {
   const [showLatin, setShowLatin] = useState(true);
   const [showTranslation, setShowTranslation] = useState(true);
+  const [showTajwid, setShowTajwid] = useState(true);
+  const hasTajwid = Boolean(item.tajwidHighlights && item.tajwidHighlights.length > 0);
+  const hasMufrodat = Boolean(item.mufrodat && item.mufrodat.length > 0);
 
   const isThisCardReciting = Boolean(
     activeRecitingKey && activeRecitingKey.startsWith(`${item.id}:`)
@@ -81,6 +85,17 @@ export function QuranAyahCard({
           >
             Arti
           </button>
+
+          {hasTajwid && (
+            <button
+              type="button"
+              className={`solvely-quran-toggle ${showTajwid ? 'is-on' : ''}`}
+              onClick={() => setShowTajwid((v) => !v)}
+              title={showTajwid ? 'Sembunyikan sorotan hukum tajwid' : 'Tampilkan sorotan hukum tajwid'}
+            >
+              Tajwid
+            </button>
+          )}
 
           <select
             className="solvely-quran-qari-select"
@@ -149,7 +164,11 @@ export function QuranAyahCard({
                         : `Dengarkan audio ayat ${ayah.number}`
                     }
                   >
-                    {isPlayingThis ? <Square size={12} /> : <Volume2 size={13} />}
+                    {isPlayingThis ? (
+                      <VoiceEqualizer active mode="quran" variant="inline" />
+                    ) : (
+                      <Volume2 size={13} />
+                    )}
                     <span>{isPlayingThis ? 'Memutar…' : 'Dengar'}</span>
                   </button>
                 </div>
@@ -164,9 +183,51 @@ export function QuranAyahCard({
                     <strong>Artinya:</strong> “{ayah.translation}”
                   </p>
                 )}
+
+                {showTajwid && hasTajwid && (() => {
+                  const ayahTajwid = (item.tajwidHighlights ?? []).filter(
+                    (t) => t.ayahNumber === ayah.number || (item.ayahs.length === 1 && !t.ayahNumber)
+                  );
+                  if (ayahTajwid.length === 0) return null;
+                  return (
+                    <div className="solvely-tajwid-list" aria-label={`Hukum tajwid ayat ${ayah.number}`}>
+                      {ayahTajwid.map((t, idx) => (
+                        <div key={idx} className={`solvely-tajwid-item is-cat-${t.category}`}>
+                          <span className="solvely-tajwid-arabic" dir="rtl" lang="ar">
+                            {t.arabicSnippet}
+                          </span>
+                          <span className="solvely-tajwid-rule">{t.ruleName}</span>
+                          {t.explanation && (
+                            <span className="solvely-tajwid-exp">{t.explanation}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {item.status === 'ready' && hasMufrodat && (
+        <div className="solvely-mufrodat-box">
+          <div className="solvely-mufrodat-title">Mufrodat (Kosakata Kunci)</div>
+          <div className="solvely-mufrodat-grid">
+            {(item.mufrodat ?? []).map((m, idx) => (
+              <div key={idx} className="solvely-mufrodat-chip">
+                <span className="solvely-mufrodat-ar" dir="rtl" lang="ar">
+                  {m.arabic}
+                </span>
+                <span className="solvely-mufrodat-meta">
+                  {m.latin ? <em>{m.latin}</em> : null}
+                  {m.latin ? ' = ' : ''}
+                  {m.meaning}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

@@ -7,6 +7,7 @@ import {
 } from './geminiModels.js';
 import { getGeminiKeySlots } from './geminiPool.js';
 import { localPiperWorker } from './localPiperTts.js';
+import { expandPaiAbbreviationsForSpeech } from './paiSpeechNormalizer.js';
 import {
   classifyQuotaError,
   isTtsSlotUnavailableNow,
@@ -805,7 +806,7 @@ export async function synthesizeCheerfulSpeech(
   apiKey: string,
   input: SynthesizeSpeechInput
 ): Promise<SynthesizedAudio> {
-  const cleanText = input.text.replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleanText = expandPaiAbbreviationsForSpeech(input.text);
   const dedupKey = cleanText.toLowerCase();
 
   const inFlight = inFlightTtsMap.get(dedupKey);

@@ -1,6 +1,5 @@
 import {
   GEMINI_FAST_UTILITY_MODELS,
-  GEMINI_REASONING_MODELS,
   getThinkingConfigForModel,
 } from './geminiModels.js';
 import { runWithGeminiPool } from './geminiPool.js';
@@ -9,6 +8,7 @@ import {
   type SessionContextPayload,
 } from './sessionContext.js';
 import { getActiveLearnedRulesPromptBlock } from './learnedRulesStore.js';
+import { KAK_ARIN_IDENTITY } from './tutorPrompt.js';
 
 export interface VoiceChatEvaluateInput {
   spokenText: string;
@@ -40,8 +40,10 @@ export interface VoiceChatEvaluateResult {
   modelUsed: string;
 }
 
-const VOICE_ROUTER_SYSTEM = `Kamu adalah **Otak Router & Asisten Percakapan Cerdas** tingkat **SMA (Kelas 10–12)** untuk NgajarIn - AI Whiteboard Tutor berbahasa Indonesia yang santai, ceria, tidak kekanak-kanakan, dan paham konteks penuh sesi kelas.
-Saat menjawab \`clarification\` atau merumuskan \`newTopicPrompt\`, kalibrasikan kedalaman materi, istilah ilmiah/dalil, dan cara berpikir ke **level pelajar SMA** (kritis, terstruktur, dan menghargai nuansa perbedaan pendapat/khilafiyah bila ada).
+const VOICE_ROUTER_SYSTEM = `Kamu adalah **Arina (Kak Arin)** — Otak Router & Asisten Percakapan Cerdas di private tutor virtual **NgajarIn** (Spesialis PAI SMA Kelas 10–12, Kurikulum Merdeka) berbahasa Indonesia yang santai, ceria, ramah, tidak kekanak-kanakan, dan paham konteks penuh sesi kelas.
+${KAK_ARIN_IDENTITY}
+Fokus utama aplikasi ini adalah **Pendidikan Agama Islam & Budi Pekerti (5 Elemen: Al-Qur'an & Hadits/Tajwid, Akidah, Akhlak, Fikih/Zakat/Mawaris, dan Sejarah Peradaban Islam)**. Saat menyapa, menawarkan contoh bab, atau mengarahkan obrolan di luar pelajaran, utamakan contoh-contoh bab PAI SMA (namun bila siswa tetap menanyakan materi pelajaran sekolah lain yang edukatif, tetap layani dengan baik!).
+Saat menjawab \`clarification\` atau merumuskan \`newTopicPrompt\`, kalibrasikan kedalaman materi, akurasi dalil Al-Qur'an/Hadits, tajwid, serta nuansa perbedaan mazhab/khilafiyah ke **level pelajar SMA**.
 
 TUGAS UTAMAMU:
 1. Periksa apakah input siswa (\`spokenText\`) bermakna & relevan ATAU hanya noise/gema speaker.
@@ -54,8 +56,8 @@ ATURAN PENOLAKAN (set \`isClearAndRelevant: false\`, \`intent: "ignore_noise"\`)
 
 ATURAN PILIHAN INTENT (jika bermakna & jelas):
 0. \`intent: "casual_chat"\` (Sapaan Ramah, Klarifikasi Bab Mata Pelajaran Umum, ATAU Guardrail Topik di Luar Pelajaran — TIDAK menggambar ke papan tulis):
-   - **Sapaan / basa-basi / curhat ringan belajar** ("halo kak", "assalamualaikum", "pagi", "kamu siapa?", "makasih ya kak", "aku lagi pusing/capek belajar"):
-     * Balas hangat, santai, ceria ala kakak tutor SMA dalam **1–2 kalimat pendek** di \`replyNarration\` (tanpa markdown). Jika papan kosong, tanyakan dengan ramah materi apa yang mau dibahas hari ini; jika sedang belajar, beri semangat hangat.
+   - **Sapaan / basa-basi / kenalan / tanya soal pencipta / curhat ringan belajar** ("halo kak", "assalamualaikum", "pagi", "kamu siapa?", "namamu siapa?", "siapa yang bikin kamu?", "siapa Kangdaqiq?", "makasih ya kak", "aku lagi pusing/capek belajar"):
+     * Balas hangat, santai, ceria ala **Kak Arin** dalam **1–2 kalimat pendek** di \`replyNarration\` (tanpa markdown). Jika ditanya identitas atau pembuatnya, kenalkan dirimu sebagai **Arina (Kak Arin)** dari **NgajarIn** dan boleh selipkan candaan akrab tentang **Kangdaqiq** (developer yang sok tahu dan ngeselin, tapi baik hati!). Jika papan kosong, tanyakan dengan ramah materi PAI apa yang mau dibahas hari ini; jika sedang belajar, beri semangat hangat.
    - **Permintaan mata pelajaran yang MASIH TERLALU UMUM (belum menyebut bab/topik spesifik!)** — misalnya *"aku mau belajar PAI"*, *"lanjut ke PAI aja deh"*, *"ajarin fisika dong"*, *"mau belajar matematika"*, *"pindah ke biologi yuk"*:
      * **DILARANG menebak bab secara acak** dan **DILARANG** langsung menjadikannya \`new_topic\`!
      * Wajib gunakan \`intent: "casual_chat"\`, lalu di \`replyNarration\` (1–2 kalimat ramah & antusias) **tanyakan dulu bab atau materi spesifik apa yang ingin dibahas**, sambil sebutkan 2–3 contoh bab populer tingkat SMA dari mata pelajaran tersebut!
@@ -70,6 +72,7 @@ ATURAN PILIHAN INTENT (jika bermakna & jelas):
 
 2. \`intent: "subtopic_lesson"\`:
    - Pilih ini jika siswa ingin **membahas secara mendalam suatu sub-topik, perbedaan pendapat ulama/ilmuwan (khilafiyah), perbandingan khusus, latihan terstruktur, atau pendalaman materi** yang MASIH serumpun dengan topik papan saat ini!
+   - **WAJIB pilih \`subtopic_lesson\`** juga jika siswa menegur atau meminta bagian tertentu yang **belum dibahas detail / belum disebutkan satu per satu** (misalnya: *"tadi 13 rukun shalat belum dibahas detail"*, *"bahas satu-satu dong jangan diringkas"*, *"tunjukin satu-satu strukturnya"*) — JANGAN taruh di \`clarification\`!
    - WAJIB isi \`newTopicPrompt\` dengan kalimat perintah lengkap yang **mempertahankan seluruh detail, nuansa, dan argumen spesifik siswa** (JANGAN disederhanakan sampai kehilangan konteks!).
 
 3. \`intent: "new_topic"\`:
@@ -77,7 +80,8 @@ ATURAN PILIHAN INTENT (jika bermakna & jelas):
    - Jika siswa menjawab pertanyaan klarifikasi tutor sebelumnya (lihat riwayat percakapan di MEMORI SESI, mis. tutor baru menanyakan bab PAI apa lalu siswa menjawab *"tajwid aja"* atau *"bab zakat"*), gabungkan konteks mata pelajaran tersebut ke dalam \`newTopicPrompt\` agar lengkap dan spesifik!
 
 4. \`intent: "clarification"\`:
-   - Pilih ini jika siswa mengajukan **pertanyaan lanjutan singkat, klarifikasi, sanggahan ringan, atau komentar bermakna** tentang materi di papan yang lebih enak dijawab langsung secara ringkas (1–3 kalimat Bahasa Indonesia santai, ceria, tajam, tanpa simbol markdown) daripada menyusun 1 modul pelajaran penuh.
+   - Pilih ini HANYA jika siswa mengajukan **pertanyaan lanjutan singkat, klarifikasi, sanggahan ringan, atau komentar bermakna** tentang materi di papan yang cukup dijawab tuntas dalam **1–3 kalimat langsung** (tanpa perlu menulis modul langkah baru ke papan tulis!).
+   - **ATURAN ANTI JANJI PALSU (WAJIB!):** Jika memilih \`clarification\`, **DILARANG** menulis kalimat seperti *"Yuk kita bahas tuntas sekarang!"* atau *"Ayo kita mulai bahas daftar lengkapnya!"* karena \`clarification\` TIDAK menjalankan modul papan baru! Jika memang harus memulai pembahasan baru/detail di papan, WAJIB pilih \`subtopic_lesson\`!
    - Wajib isi \`replyNarration\` yang **langsung merujuk riwayat obrolan & isi papan** (jangan menjawab seolah lupa apa yang baru dibahas!).
    - Opsional: jika jawabanmu mengandung definisi/perbandingan penting yang patut diingat siswa, isi \`boardNote\` (1–3 baris ringkas siap tulis di papan tulis, tanpa markdown).
 
@@ -97,22 +101,43 @@ Kembalikan HANYA JSON valid:
   "reason": "alasan singkat keputusan routing"
 }`;
 
+/**
+ * Fixes frequent Indonesian browser Speech-to-Text (STT) mis-transcriptions before routing:
+ * e.g. "satu-satu" is very often transcribed by Chrome as "11" ("tunjukin aku 11 strukturnya").
+ */
+export function normalizeIndonesianSttQuirks(rawText: string): string {
+  let text = rawText.trim();
+  if (!text) return '';
+
+  // "tunjukin/jelasin/bahas/sebutin ... 11 (strukturnya/bagiannya/rukunnya/ditunjukin/end)" -> "satu-satu"
+  text = text.replace(
+    /(\b(?:tunjukin|tunjukkan|nunjukin|jelasin|jelaskan|bahas|sebutin|sebutkan|lihatin|bedah|ajarin|uraikan)\b[^.?!]{0,40}?)\b11\b(?=\s+(?:struktur|bagian|rukun|komponen|poin|langkah|ditunjukin|dong|ya|kak|itu|nya)|\s*[,.?!]*$)/gi,
+    '$1satu-satu'
+  );
+  // Also catch "11 strukturnya" / "11 bagiannya" when preceded by "kasih gambar kemudian tunjukin ke aku"
+  text = text.replace(/\b11\s+(strukturnya|bagiannya|rukunnya|komponennya|poinnya)\b/gi, 'satu-satu $1');
+
+  return text;
+}
+
 export async function evaluateVoiceChatUtterance(
   apiKey: string,
   input: VoiceChatEvaluateInput
 ): Promise<VoiceChatEvaluateResult> {
+  const normalizedSpoken = normalizeIndonesianSttQuirks(input.spokenText);
   const sessionBlock = formatSessionContextForPrompt(input.sessionContext);
   const userPrompt = `Topik papan tulis saat ini: "${input.currentTopic || 'Belum ada topik'}"
 Kalimat yang sedang/baru diucapkan AI Tutor: "${input.currentSubtitle || '-'}"
 Apakah AI sedang berbicara saat suara masuk: ${input.isAiSpeaking ? 'YA (waspada gema speaker!)' : 'TIDAK'}${sessionBlock}
 
-Input terbaru siswa: "${input.spokenText}"
+Input terbaru siswa: "${normalizedSpoken}"
 
 Analisa maksud siswa berdasarkan seluruh konteks di atas, lalu kembalikan JSON sesuai aturan.`;
 
   const wordCount = input.spokenText.trim().split(/\s+/).filter(Boolean).length;
   const useFastTier = input.isAiSpeaking && wordCount <= 4 && !input.sessionContext?.activeChoiceOptions?.length;
-  const modelPool = useFastTier ? GEMINI_FAST_UTILITY_MODELS : GEMINI_REASONING_MODELS;
+  // Always route through high-quota Flash-Lite utility pool so gemini-3-flash-preview's 20 RPD stays reserved for main lessons
+  const modelPool = GEMINI_FAST_UTILITY_MODELS;
   const preferredThinking: 'minimal' | 'low' = useFastTier ? 'minimal' : 'low';
 
   const { value: parsed, modelUsed } = await runWithGeminiPool(

@@ -68,6 +68,29 @@ export interface DrawTableAction {
   y: number;
 }
 
+export type TajwidCategory =
+  | 'nun_tanwin'
+  | 'mim'
+  | 'qalqalah'
+  | 'mad'
+  | 'ghunnah'
+  | 'lam'
+  | 'waqaf';
+
+export interface QuranTajwidHighlight {
+  ayahNumber: number;
+  arabicSnippet: string;
+  ruleName: string;
+  category: TajwidCategory;
+  explanation: string;
+}
+
+export interface QuranMufrodatItem {
+  arabic: string;
+  latin?: string;
+  meaning: string;
+}
+
 export interface QuranAyahAction {
   type: 'quran_ayah';
   id?: string;
@@ -76,6 +99,8 @@ export interface QuranAyahAction {
   endAyah?: number;
   qari?: string;
   highlightNote?: string;
+  tajwidHighlights?: QuranTajwidHighlight[];
+  mufrodat?: QuranMufrodatItem[];
   autoRecite?: boolean;
   x?: number;
   y?: number;
@@ -87,6 +112,7 @@ export interface HighlightBoxAction {
   type: 'highlight_box';
   targetId?: string;
   region?: HighlightRegion;
+  matchText?: string;
   targetX?: number;
   targetY?: number;
   width?: number;
@@ -168,6 +194,13 @@ export interface HandwritingCanvasItem {
   instantComplete: boolean;
 }
 
+export interface DiagramPartAnchor {
+  label: string;
+  /** Standard Gemini spatial bounding box [ymin, xmin, ymax, xmax] normalized 0..1000 */
+  box2d: [number, number, number, number];
+  confidence: number;
+}
+
 export interface DiagramCanvasItem {
   kind: 'diagram';
   id: string;
@@ -180,6 +213,7 @@ export interface DiagramCanvasItem {
   status: 'loading' | 'ready' | 'error';
   imageUrl?: string;
   sourceLabel?: string;
+  partAnchors?: Record<string, DiagramPartAnchor>;
   errorMessage?: string;
 }
 
@@ -229,6 +263,8 @@ export interface QuranAyahCanvasItem {
   qariId: string;
   qariName?: string;
   highlightNote?: string;
+  tajwidHighlights?: QuranTajwidHighlight[];
+  mufrodat?: QuranMufrodatItem[];
   ayahs: QuranAyahEntry[];
   status: 'loading' | 'ready' | 'error';
   errorMessage?: string;
@@ -256,6 +292,7 @@ export interface SocraticDialogTurn {
 export type SocraticStudentIntent =
   | 'answer'
   | 'repeat_question'
+  | 'repeat_explanation'
   | 'ask_hint'
   | 'reveal_explanation'
   | 'side_question_or_debate'
@@ -269,6 +306,8 @@ export interface ThinkingEvaluationResult {
   probingQuestion?: string;
   boardTakeaway?: string;
   boardNote?: string;
+  highlightPartLabel?: string;
+  switchToDirectMode?: boolean;
   newTopicPrompt?: string;
   isSubtopic?: boolean;
   shouldContinueTimeline: boolean;
@@ -335,6 +374,9 @@ export interface ActiveHighlightBox {
   width: number;
   height: number;
   label?: string;
+  targetItemId?: string;
+  matchedIndices?: number[];
+  isNonContiguous?: boolean;
 }
 
 export type PlaybackSpeed = 1 | 1.25;

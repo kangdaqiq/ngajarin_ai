@@ -156,9 +156,13 @@ export async function runWithGeminiPool<T>(
           /aborted|timeout/i.test(msg);
 
         if (quotaClass === 'daily_exhausted') {
-          markSlotModelCooldown(slot.id, model, options?.cooldownMs ?? COOLDOWN_RPD_MS);
+          const parsedDelay = parseRetryDelayMs(msg, COOLDOWN_RPD_MS);
+          const dailyCooldownMs =
+            options?.cooldownMs ?? Math.max(10 * 60 * 1000, Math.min(COOLDOWN_RPD_MS, parsedDelay));
+          markSlotModelCooldown(slot.id, model, dailyCooldownMs);
+          const mins = Math.round(dailyCooldownMs / 60000);
           console.warn(
-            `[${taskLabel}] ${slot.id} hit daily RPD limit on ${model} (skip 6h) → rotating key/model`
+            `[${taskLabel}] ${slot.id} hit daily RPD limit on ${model} (skip ${mins}m) → rotating key/model`
           );
         } else if (quotaClass === 'rpm_cooldown' || isQuotaErrorMessage(msg)) {
           const retryMs = options?.cooldownMs ?? parseRetryDelayMs(msg, COOLDOWN_RPM_DEFAULT_MS);

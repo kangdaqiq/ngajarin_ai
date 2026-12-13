@@ -19,6 +19,7 @@ import { BoardTable } from './BoardTable';
 import { QuranAyahCard } from './QuranAyahCard';
 import { QuizCardWidget } from './QuizCardWidget';
 import { SocraticPromptCard } from './SocraticPromptCard';
+import ngajarinMascot from '../assets/ngajarin-mascot.png';
 
 interface InteractiveCanvasProps {
   items: CanvasBoardItem[];
@@ -47,7 +48,7 @@ interface ViewportTransform {
 }
 
 function clampScale(scale: number): number {
-  return Math.max(0.32, Math.min(2.2, scale));
+  return Math.max(0.22, Math.min(2.2, scale));
 }
 
 function getTouchDistance(a: { x: number; y: number }, b: { x: number; y: number }): number {
@@ -108,19 +109,50 @@ export function InteractiveCanvas({
     const isMobile = width < 640;
     const requestedZoom = focus.zoom || 1;
     // On narrow mobile screens, auto-fit the 540px whiteboard column so cards never clip horizontally
-    const mobileFitScale = Math.max(0.45, Math.min(1, (width - 24) / 565));
+    const mobileFitScale = Math.max(0.48, Math.min(1, (width - 20) / 556));
     const scale = clampScale(isMobile ? Math.min(requestedZoom, mobileFitScale) : requestedZoom);
-    // Slight upward offset so bottom subtitle & chat bar never overlap focused item
-    const safeCenterY = isMobile ? height * 0.37 : height * 0.43;
+
+    // Measure TRUE unobstructed viewport safe-area between top overlays (header + floating reference)
+    // and bottom overlays (LiveDock / SubtitleOverlay + ChatInputBar) so focused items never hide behind bars!
+    let safeTop = isMobile ? 96 : 68;
+    let safeBottom = height - (isMobile ? 210 : 185);
+
+    if (typeof document !== 'undefined') {
+      const headerEl = document.querySelector<HTMLElement>('.top-status-bar');
+      if (headerEl) {
+        const rect = headerEl.getBoundingClientRect();
+        if (rect.bottom > 0) safeTop = Math.max(safeTop, rect.bottom + 10);
+      }
+      const refEl = document.querySelector<HTMLElement>('.solvely-floating-ref');
+      if (refEl) {
+        const rect = refEl.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom > 0) {
+          safeTop = Math.max(safeTop, rect.bottom + 10);
+        }
+      }
+      const bottomEl = document.querySelector<HTMLElement>('.solvely-bottom-stack');
+      if (bottomEl) {
+        const rect = bottomEl.getBoundingClientRect();
+        if (rect.height > 0 && rect.top > safeTop + 120) {
+          safeBottom = Math.min(height - 24, rect.top - 10);
+        }
+      }
+    }
+
+    const safeCenterY =
+      safeBottom > safeTop + 90
+        ? (safeTop + safeBottom) / 2
+        : isMobile
+          ? height * 0.44
+          : height * 0.45;
     const tx = width / 2 - focus.x * scale;
     const ty = safeCenterY - focus.y * scale;
     setTransform({ tx, ty, scale });
   }, []);
 
   useEffect(() => {
-    if (!isFollowingTutor) return;
     applyCameraFocus(cameraFocus);
-  }, [applyCameraFocus, cameraFocus, isFollowingTutor]);
+  }, [applyCameraFocus, cameraFocus]);
 
   useEffect(() => {
     if (!isFollowingTutor) return;
@@ -279,15 +311,29 @@ export function InteractiveCanvas({
         }}
       >
         {items.map((item) => {
+          const matchedSet =
+            highlightBox &&
+            highlightBox.targetItemId === item.id &&
+            highlightBox.matchedIndices &&
+            highlightBox.matchedIndices.length > 0
+              ? new Set(highlightBox.matchedIndices)
+              : undefined;
           switch (item.kind) {
             case 'handwriting':
-              return <HandwritingText key={item.id} item={item} isPaused={isPaused} />;
+              return (
+                <HandwritingText
+                  key={item.id}
+                  item={item}
+                  isPaused={isPaused}
+                  highlightedLines={matchedSet}
+                />
+              );
             case 'diagram':
               return <DiagramCard key={item.id} item={item} />;
             case 'math_card':
               return <MathCard key={item.id} item={item} />;
             case 'table':
-              return <BoardTable key={item.id} item={item} />;
+              return <BoardTable key={item.id} item={item} highlightedRows={matchedSet} />;
             case 'quran_ayah':
               return (
                 <QuranAyahCard
@@ -326,7 +372,7 @@ export function InteractiveCanvas({
         {highlightBox && (
           <div
             key={highlightBox.id}
-            className="solvely-highlight-box"
+            className={`solvely-highlight-box ${highlightBox.isNonContiguous ? 'is-non-contiguous' : ''}`}
             style={{
               left: `${highlightBox.targetX}px`,
               top: `${highlightBox.targetY}px`,
@@ -343,12 +389,15 @@ export function InteractiveCanvas({
 
       {items.length === 0 && !isBusy && (
         <div className="solvely-empty-hero">
-          <div className="solvely-empty-badge">NgajarIn • Whiteboard AI Tutor</div>
-          <h1>Asah Naluri Berpikirmu di Papan Tulis</h1>
+          <img
+            src={ngajarinMascot}
+            alt="NgajarIn - AI Tutor Board"
+            className="solvely-empty-mascot"
+            draggable={false}
+          />
+          <h1>Belajar Seru Bareng NgajarIn</h1>
           <p>
-            Ketik atau ucapkan topik di bawah — Kakak Tutor akan memancing prediksimu lewat
-            diagram visual, memberi petunjuk bertingkat saat butuh bantuan, lalu membuktikan
-            konsepnya bersama-sama.
+            Pilih salah satu elemen pembelajaran di bawah atau langsung sapa Kak Arin lewat suara.
           </p>
         </div>
       )}

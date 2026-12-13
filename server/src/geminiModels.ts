@@ -2,57 +2,55 @@ import { ThinkingLevel, type ThinkingConfig } from '@google/genai';
 
 /**
  * Multi-generation Gemini text & lesson auto-switch pool.
- * Ordered fastest & most reliable first, spanning Gemini 3.x, 3.1, 3.5, 3.6, 3.7, 3.8, and 2.5
- * so each model provides an independent quota bucket alongside multi-key rotation.
+ * Reserves gemini-3-flash-preview (20 RPD/key Free Tier) as #1 specifically for rich lesson
+ * planning, then seamlessly rotates into high-quota Flash-Lite and newer 3.x Flash models.
+ * Deprecated 2.5-flash/2.5-flash-lite (404 for new keys) are excluded to avoid wasted hops.
  */
 export const GEMINI_LESSON_MODELS = [
   'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite',
-  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
-  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
   'gemini-3.1-flash-lite-preview',
   'gemini-3.7-flash',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-flash-lite-latest',
   'gemini-3.1-pro-preview',
-  'gemini-2.5-pro',
 ] as const;
 
 /**
- * Ultra-fast classification / cache-matching / vision pool.
+ * Ultra-fast, high-RPD pool for VoiceRouter, Semantic Cache Matching, and Diagram selection.
+ * Prioritizes Flash-Lite models FIRST so gemini-3-flash-preview's 20 RPD/key is never drained
+ * by routing or cache lookups.
  */
 export const GEMINI_FAST_UTILITY_MODELS = [
-  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
-  'gemini-flash-lite-latest',
-  'gemini-3-flash-preview',
-  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
   'gemini-3.1-flash-lite-preview',
+  'gemini-flash-lite-latest',
   'gemini-3.7-flash',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
 ] as const;
 
 /**
- * Deeper pedagogical reasoning pool (Socratic evaluation, nuanced khilafiyah/critical debates,
- * context-aware turn routing). Prefers full Flash models with LOW thinking before Flash-Lite fallback.
+ * Pedagogical reasoning pool (Socratic evaluation, khilafiyah discussions, reflection engine).
+ * Uses high-quota gemini-3.5-flash-lite & gemini-3.1-flash-lite (with LOW thinking) first
+ * so multi-turn Socratic dialogs don't exhaust gemini-3-flash-preview's 20 RPD lesson quota.
  */
 export const GEMINI_REASONING_MODELS = [
-  'gemini-3-flash-preview',
-  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
   'gemini-3.7-flash',
   'gemini-3.8-flash',
+  'gemini-3-flash-preview',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemini-flash-lite-latest',
   'gemini-3.1-flash-lite-preview',
-  'gemini-2.5-flash',
+  'gemini-flash-lite-latest',
   'gemini-3.1-pro-preview',
 ] as const;
 
@@ -60,16 +58,14 @@ export const GEMINI_REASONING_MODELS = [
  * High-detail SVG diagram generation pool (Tier-3 fallback).
  */
 export const GEMINI_SVG_MODELS = [
-  'gemini-3-flash-preview',
-  'gemini-3.6-flash',
-  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
   'gemini-3.7-flash',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
   'gemini-3.1-pro-preview',
-  'gemini-2.5-pro',
 ] as const;
 
 /**

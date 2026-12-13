@@ -53,21 +53,41 @@ import {
 import { resolveEducationalDiagram } from './diagramResolver.js';
 import { fetchQuranAyahRange } from './quranService.js';
 import {
+  analyzeAyahTajwid,
+  extractQuranRefsFromText,
+  formatVerifiedTajwidGroundTruth,
+  selectBalancedTajwidHighlights,
+} from './tajwidAnalyzer.js';
+import { syncSocraticStepNarration } from './socraticTextSync.js';
+import {
   buildModelCandidates,
   GEMINI_LESSON_MODELS,
   getThinkingConfigForModel,
 } from './geminiModels.js';
 import {
+  getGeminiKeySlots,
   getGeminiPoolStats,
   getPrimaryApiKey,
   runWithGeminiPool,
 } from './geminiPool.js';
+import {
+  buildLiveTutorSystemPrompt,
+  LIVE_TUTOR_VOICE_NAME,
+  LIVE_WHITEBOARD_TOOLS,
+  type LiveTeachingStyle,
+} from './liveTutorPrompt.js';
+import {
+  executeLiveBoardTool,
+  type LiveBoardActionPayload,
+} from './liveBoardToolExecutor.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DEFAULT_LIVE_MODEL =
   process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-2.5-flash-native-audio-preview-12-2025';
 
 interface SetupConfigPayload {
+  preset?: 'ngajarin_live';
+  teachingStyle?: LiveTeachingStyle;
   model?: string;
   voiceName?: string;
   systemInstruction?: string;
@@ -102,6 +122,7 @@ type ServerToClientMessage =
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
   | { type: 'tool_call'; functionCalls: OutgoingToolCallItem[] }
+  | { type: 'board_action'; action: LiveBoardActionPayload }
   | { type: 'tool_call_cancellation'; ids: string[] }
   | { type: 'error'; message: string }
   | { type: 'session_closed'; reason?: string };
@@ -332,6 +353,61 @@ function sanitizeLessonSteps(
             : Math.round(aNum);
         }
         rawAction.autoRecite = true;
+
+        // Sanitize optional structured Tajwid highlights & Mufrodat for PAI Quran cards
+        const validTajwidCategories = new Set([
+          'nun_tanwin',
+          'mim',
+          'qalqalah',
+          'mad',
+          'ghunnah',
+          'lam',
+          'waqaf',
+        ]);
+        if (Array.isArray(rawAction.tajwidHighlights)) {
+          const cleanTajwid = rawAction.tajwidHighlights
+            .filter(isRecord)
+            .map((t) => {
+              const ayahNumber = Number(t.ayahNumber);
+              const arabicSnippet = typeof t.arabicSnippet === 'string' ? t.arabicSnippet.trim() : '';
+              const ruleName = typeof t.ruleName === 'string' ? t.ruleName.trim() : '';
+              const explanation = typeof t.explanation === 'string' ? t.explanation.trim() : '';
+              const cat =
+                typeof t.category === 'string' && validTajwidCategories.has(t.category)
+                  ? t.category
+                  : 'mad';
+              if (!arabicSnippet || !ruleName) return null;
+              return {
+                ayahNumber: Number.isFinite(ayahNumber) && ayahNumber >= 1 ? Math.round(ayahNumber) : Math.round(aNum),
+                arabicSnippet,
+                ruleName,
+                category: cat,
+                explanation,
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .slice(0, 8);
+          rawAction.tajwidHighlights = cleanTajwid.length > 0 ? cleanTajwid : undefined;
+        } else {
+          delete rawAction.tajwidHighlights;
+        }
+
+        if (Array.isArray(rawAction.mufrodat)) {
+          const cleanMufrodat = rawAction.mufrodat
+            .filter(isRecord)
+            .map((m) => {
+              const arabic = typeof m.arabic === 'string' ? m.arabic.trim() : '';
+              const latin = typeof m.latin === 'string' ? m.latin.trim() : undefined;
+              const meaning = typeof m.meaning === 'string' ? m.meaning.trim() : '';
+              if (!arabic || !meaning) return null;
+              return { arabic, latin, meaning };
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .slice(0, 6);
+          rawAction.mufrodat = cleanMufrodat.length > 0 ? cleanMufrodat : undefined;
+        } else {
+          delete rawAction.mufrodat;
+        }
       }
     }
 
@@ -356,9 +432,21 @@ function sanitizeLessonSteps(
       zoom: typeof rawCam.zoom === 'number' && Number.isFinite(rawCam.zoom) ? rawCam.zoom : 1,
     };
 
+    // Single Source of Truth for Uji Logika (socratic_prompt):
+    // Spoken narration MUST always end with the exact verbatim question displayed on the card!
+    let finalNarration = narration;
+    if (actionType === 'socratic_prompt') {
+      const cardQuestion =
+        typeof rawAction.question === 'string' && rawAction.question.trim()
+          ? rawAction.question.trim()
+          : narration;
+      rawAction.question = cardQuestion;
+      finalNarration = syncSocraticStepNarration(narration, cardQuestion);
+    }
+
     sanitized.push({
       stepId,
-      narration,
+      narration: finalNarration,
       cameraFocus,
       action: rawAction,
     });
@@ -438,6 +526,72 @@ function summarizeStepsForLog(
   });
 }
 
+async function buildTajwidGroundTruthBlock(searchText: string): Promise<string> {
+  const refs = extractQuranRefsFromText(searchText);
+  if (refs.length === 0) return '';
+
+  const blocks: string[] = [];
+  for (const ref of refs) {
+    try {
+      const range = await fetchQuranAyahRange({
+        surah: ref.surah,
+        ayah: ref.ayah,
+        endAyah: ref.endAyah,
+      });
+      const allRules = range.ayahs.flatMap((ay) => analyzeAyahTajwid(ay.number, ay.arabic));
+      blocks.push(
+        formatVerifiedTajwidGroundTruth(
+          range.surahNameLatin,
+          range.surahNumber,
+          range.ayahs,
+          allRules
+        )
+      );
+    } catch {
+      // Non-fatal: continue without grounding if EQuran.id is temporarily unreachable
+    }
+  }
+  return blocks.join('\n\n');
+}
+
+async function enforceVerifiedTajwidOnSteps(steps: unknown[]): Promise<void> {
+  for (const step of steps) {
+    if (!isRecord(step)) continue;
+    const action = isRecord(step.action) ? step.action : null;
+    if (!action) continue;
+
+    // Also enforce Socratic narration === exact card question on cached lessons loaded from disk!
+    if (action.type === 'socratic_prompt' && typeof action.question === 'string' && action.question.trim()) {
+      const currentNar = typeof step.narration === 'string' ? step.narration : '';
+      step.narration = syncSocraticStepNarration(currentNar, action.question.trim());
+      continue;
+    }
+
+    if (action.type !== 'quran_ayah') continue;
+    const surah = Number(action.surah);
+    const ayah = Number(action.ayah);
+    const endAyah = action.endAyah !== undefined ? Number(action.endAyah) : undefined;
+    if (!Number.isFinite(surah) || !Number.isFinite(ayah)) continue;
+
+    try {
+      const range = await fetchQuranAyahRange({
+        surah,
+        ayah,
+        endAyah: Number.isFinite(endAyah) ? endAyah : undefined,
+      });
+      const allRules = range.ayahs.flatMap((ay) => analyzeAyahTajwid(ay.number, ay.arabic));
+      const verifiedHighlights = selectBalancedTajwidHighlights(allRules, 6);
+      if (verifiedHighlights.length > 0) {
+        action.tajwidHighlights = verifiedHighlights;
+      } else {
+        delete action.tajwidHighlights;
+      }
+    } catch {
+      // If EQuran.id fetch fails, keep sanitized highlights as fallback
+    }
+  }
+}
+
 app.post('/api/generate-lesson', async (req: Request, res: Response) => {
   const t0 = Date.now();
   const apiKey = getPrimaryApiKey();
@@ -463,13 +617,17 @@ app.post('/api/generate-lesson', async (req: Request, res: Response) => {
     return;
   }
 
-  // Hybrid Cache Lookup for standalone topics (skip on branch continuations, explicit refresh, or rich adapted sessions)
+  // Lesson Module Cache is OFF by default so Kak Arin always crafts fresh, adaptive lessons
+  // tailored to the student's exact phrasing & latest prompts (set ENABLE_LESSON_CACHE=true to re-enable).
+  // Quran, Diagram+Vision Bounding Box, and TTS Audio caches remain 100% active!
+  const lessonCacheEnabled = process.env.ENABLE_LESSON_CACHE === 'true';
   const hasRichSessionAdaptation =
     Boolean(sessionContext?.conversationHistory.length) ||
     Boolean(sessionContext?.studentProfile?.showsCriticalThinking);
-  if (!forceRefresh && !isContinuation && !hasRichSessionAdaptation) {
+  if (lessonCacheEnabled && !forceRefresh && !isContinuation && !hasRichSessionAdaptation) {
     const cached = await findCachedLesson(apiKey, prompt, teachingStyle);
     if (cached) {
+      await enforceVerifiedTajwidOnSteps(cached.steps);
       console.log(
         `[Lesson:CACHE HIT] module="${cached.moduleId}" archetype=${cached.archetype} (${cached.steps.length} steps)`
       );
@@ -507,12 +665,12 @@ app.post('/api/generate-lesson', async (req: Request, res: Response) => {
 
   const contextLines =
     previousTopics.length > 0
-      ? `\nKonteks materi yang sudah dibahas sebelumnya di kanvas: ${previousTopics.join(' → ')}.\nLanjutkan penempatan elemen baru mulai dari koordinat y = ${startY} ke bawah agar tidak menumpuk di atas materi lama.`
-      : `\nIni adalah topik baru di kanvas bersih. Mulai judul dari y = ${startY}.`;
+      ? `\nKonteks materi yang sudah dibahas sebelumnya di kanvas: ${previousTopics.join(' → ')}.\nLanjutkan penempatan elemen baru mulai dari koordinat y = ${startY} ke bawah agar tidak menumpuk di atas materi lama. Karena ini LANJUTAN OBROLAN, buat narasi langkah pertama langsung menyambung hangat ke pertanyaan siswa TANPA kalimat klise "Kita mulai dari judul besarnya dulu ya di papan tulis"!`
+      : `\nIni adalah topik baru di kanvas bersih. Mulai judul dari y = ${startY} dengan sapaan hangat yang langsung mengalir ke inti topik (tanpa kalimat kaku "Kita mulai dari judul besarnya dulu").`;
 
   const styleDirective =
     teachingStyle === 'socratic'
-      ? 'Evaluasi archetype materi terlebih dahulu! Hanya gunakan generate_diagram jika benar-benar visual/anatomi, gunakan render_math untuk rumus/matriks, gunakan draw_table hanya jika perbandingan, dan sertakan socratic_prompt (prediction/reasoning + what_if/feynman) lalu akhiri dengan show_choice_card.'
+      ? 'Evaluasi archetype materi terlebih dahulu! Terapkan GUIDED SOCRATIC: berikan minimal 2–3 langkah pondasi tertulis (Judul + Definisi Dasar + Dalil/Diagram awal) SEBELUM kartu socratic_prompt pertama (reasoning berbasis bekal, BUKAN tebakan buta!), batasi maksimal 1–2 kartu socratic_prompt dengan transisi ramah, dan akhiri dengan show_choice_card.'
       : 'Evaluasi archetype materi terlebih dahulu! Jelaskan materi secara LANGSUNG & tuntas tanpa jeda prediksi Socratic di awal/tengah, pilih hanya elemen visual yang paling cocok, lalu tutup dengan TEPAT 1 evaluasi pemahaman (socratic_prompt tipe reasoning/feynman) dan show_choice_card.';
 
   const sessionContextBlock = formatSessionContextForPrompt(sessionContext);
@@ -520,7 +678,14 @@ app.post('/api/generate-lesson', async (req: Request, res: Response) => {
     ? '\nGunakan MEMORI SESI KELAS di atas agar materi ini langsung menyambung, tidak mengulang dasar yang sudah dikuasai siswa, dan langsung menjawab nuansa atau perdebatan/pertanyaan spesifik siswa secara mendalam!'
     : '';
 
-  const userPrompt = `Permintaan siswa: "${prompt}"${contextLines}${sessionContextBlock}${adaptationNote}\n\n${LESSON_JSON_CONTRACT}\n\n${styleDirective}`;
+  const verifiedTajwidBlock = await buildTajwidGroundTruthBlock(
+    `${prompt} ${previousTopics.join(' ')} ${sessionContext?.boardSummary ?? ''}`
+  );
+  const tajwidGroundTruthSection = verifiedTajwidBlock
+    ? `\n\n${verifiedTajwidBlock}\n(ATURAN KETAT: Semua penjelasan tajwid di narasi, tabel, catatan papan, dan pertanyaan Socratic WAJIB 100% merujuk pada daftar terverifikasi di atas — DILARANG mengarang hukum/huruf yang tidak ada!)`
+    : '';
+
+  const userPrompt = `Permintaan siswa: "${prompt}"${contextLines}${sessionContextBlock}${adaptationNote}${tajwidGroundTruthSection}\n\n${LESSON_JSON_CONTRACT}\n\n${styleDirective}`;
 
   const baseSystemInstruction =
     teachingStyle === 'socratic' ? SOCRATIC_TUTOR_PROMPT : GUIDED_TUTOR_PROMPT;
@@ -579,8 +744,11 @@ app.post('/api/generate-lesson', async (req: Request, res: Response) => {
       throw new Error('Tidak ada langkah pelajaran valid yang dihasilkan.');
     }
 
+    // Replace LLM-guessed tajwidHighlights on every quran_ayah card with 100% deterministic verified rules
+    await enforceVerifiedTajwidOnSteps(cleanSteps);
+
     let moduleId: string | undefined;
-    if (!isContinuation) {
+    if (lessonCacheEnabled && !isContinuation) {
       const saved = await saveCachedLesson({
         prompt,
         topicTitle,
@@ -640,6 +808,12 @@ app.post('/api/generate-image', async (req: Request, res: Response) => {
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   const searchQuery = typeof body.searchQuery === 'string' ? body.searchQuery.trim() : undefined;
   const caption = typeof body.caption === 'string' ? body.caption.trim() : undefined;
+  const highlightLabels = Array.isArray(body.highlightLabels)
+    ? body.highlightLabels
+        .filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+        .map((l) => l.trim())
+        .slice(0, 8)
+    : undefined;
   const forceRefresh = body.forceRefresh === true;
   const width = typeof body.width === 'number' && Number.isFinite(body.width) ? body.width : 440;
   const height = typeof body.height === 'number' && Number.isFinite(body.height) ? body.height : 340;
@@ -655,6 +829,7 @@ app.post('/api/generate-image', async (req: Request, res: Response) => {
       prompt: prompt || searchQuery || '',
       searchQuery,
       caption,
+      highlightLabels,
       width,
       height,
       forceRefresh,
@@ -681,6 +856,7 @@ app.post('/api/generate-image', async (req: Request, res: Response) => {
       sourceTier: resolved.sourceTier,
       sourceLabel: resolved.sourceLabel,
       modelUsed: resolved.modelUsed,
+      partAnchors: resolved.partAnchors,
       fromCache: resolved.fromCache,
     });
   } catch (err) {
@@ -774,6 +950,9 @@ app.post('/api/evaluate-thinking', async (req: Request, res: Response) => {
     console.log(
       `[Socratic] Evaluating attempt #${attemptCount} (${promptType ?? 'reasoning'}) for "${question.slice(0, 50)}"...`
     );
+    const verifiedTajwidContext = await buildTajwidGroundTruthBlock(
+      `${topicTitle} ${question} ${targetConcept} ${studentAnswer} ${sessionContext?.boardSummary ?? ''}`
+    );
     const evaluation = await evaluateStudentThinking(apiKey, {
       topicTitle: topicTitle || 'Pelajaran',
       promptType,
@@ -784,6 +963,7 @@ app.post('/api/evaluate-thinking', async (req: Request, res: Response) => {
       revealSummary,
       previousTurns,
       sessionContext,
+      verifiedTajwidContext: verifiedTajwidContext || undefined,
     });
     console.log(
       `[Socratic] Intent=${evaluation.studentIntent} Verdict=${evaluation.verdict} mastery=${evaluation.masteryStatus} continue=${evaluation.shouldContinueTimeline} via ${evaluation.modelUsed}`
@@ -811,6 +991,7 @@ app.post('/api/evaluate-thinking', async (req: Request, res: Response) => {
         shouldContinueTimeline: evaluation.shouldContinueTimeline,
         boardTakeaway: evaluation.boardTakeaway,
         boardNote: evaluation.boardNote,
+        highlightPartLabel: evaluation.highlightPartLabel,
         newTopicPrompt: evaluation.newTopicPrompt,
       },
     });
@@ -1230,6 +1411,12 @@ wss.on('connection', (ws: WebSocket) => {
     }
   };
 
+  let isNgajarinLivePreset = false;
+  let liveSessionApiKey = '';
+  let liveUserTranscriptBuf = '';
+  let liveAiTranscriptBuf = '';
+  let pendingToolExecutions = 0;
+
   const handleGeminiMessage = (message: LiveServerMessage): void => {
     if (message.setupComplete) {
       if (!readySent) {
@@ -1251,13 +1438,68 @@ wss.on('connection', (ws: WebSocket) => {
         args: isRecord(call.args) ? call.args : {},
       }));
       console.log(
-        '[Gemini -> Client] Tool calls:',
+        '[Gemini -> Server/Client] Tool calls:',
         functionCalls.map((c) => `${c.name}(${c.id})`).join(', ')
       );
-      sendToClient(ws, { type: 'tool_call', functionCalls });
+
+      if (isNgajarinLivePreset) {
+        // Execute verified deterministic whiteboard tools directly on the server!
+        // Pause forwarding incoming mic PCM chunks while tool responses are pending
+        // to prevent Gemini Live 1007 / CONTENT_TYPE_AUDIO protocol collisions.
+        pendingToolExecutions += 1;
+        void (async () => {
+          try {
+            const functionResponses: FunctionResponse[] = [];
+            for (const call of functionCalls) {
+              const result = await executeLiveBoardTool(
+                liveSessionApiKey || getPrimaryApiKey(),
+                call.name,
+                call.args
+              );
+              if (result.boardAction) {
+                sendToClient(ws, { type: 'board_action', action: result.boardAction });
+                if (result.boardAction.kind === 'update_socratic_card') {
+                  recordLearningLog({
+                    type: 'socratic_evaluation',
+                    topic: 'Mode Live Guided Socratic',
+                    studentInput: result.boardAction.studentAnswer,
+                    aiResponse: `${result.boardAction.feedback}${
+                      result.boardAction.probingQuestion ? ` | ${result.boardAction.probingQuestion}` : ''
+                    }`,
+                    modelUsed: activeModel,
+                    meta: {
+                      mode: 'live_duplex',
+                      cardId: result.boardAction.cardId,
+                      verdict: result.boardAction.verdict,
+                      status: result.boardAction.status,
+                    },
+                  });
+                }
+              }
+              functionResponses.push({
+                id: call.id,
+                name: call.name,
+                response: result.toolResponse,
+              });
+            }
+            if (liveSession && functionResponses.length > 0) {
+              try {
+                liveSession.sendToolResponse({ functionResponses });
+              } catch (err) {
+                console.error('[Live] Failed to send server tool responses:', err);
+              }
+            }
+          } finally {
+            pendingToolExecutions = Math.max(0, pendingToolExecutions - 1);
+          }
+        })();
+      } else {
+        sendToClient(ws, { type: 'tool_call', functionCalls });
+      }
     }
 
     if (message.toolCallCancellation?.ids && message.toolCallCancellation.ids.length > 0) {
+      pendingToolExecutions = 0;
       sendToClient(ws, {
         type: 'tool_call_cancellation',
         ids: message.toolCallCancellation.ids,
@@ -1272,6 +1514,7 @@ wss.on('connection', (ws: WebSocket) => {
     }
 
     if (content.inputTranscription?.text) {
+      liveUserTranscriptBuf += content.inputTranscription.text;
       sendToClient(ws, {
         type: 'transcript',
         role: 'user',
@@ -1281,6 +1524,7 @@ wss.on('connection', (ws: WebSocket) => {
     }
 
     if (content.outputTranscription?.text) {
+      liveAiTranscriptBuf += content.outputTranscription.text;
       sendToClient(ws, {
         type: 'transcript',
         role: 'assistant',
@@ -1311,13 +1555,25 @@ wss.on('connection', (ws: WebSocket) => {
     }
 
     if (content.turnComplete) {
+      if (isNgajarinLivePreset && (liveUserTranscriptBuf.trim() || liveAiTranscriptBuf.trim())) {
+        recordLearningLog({
+          type: 'voice_or_followup_chat',
+          topic: 'Mode Live Kak Arin',
+          studentInput: liveUserTranscriptBuf.trim() || undefined,
+          aiResponse: liveAiTranscriptBuf.trim() || undefined,
+          modelUsed: activeModel,
+          meta: { mode: 'live_duplex' },
+        });
+        liveUserTranscriptBuf = '';
+        liveAiTranscriptBuf = '';
+      }
       sendToClient(ws, { type: 'turn_complete' });
     }
   };
 
   const startGeminiSession = async (configPayload?: SetupConfigPayload): Promise<void> => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
+    const slots = getGeminiKeySlots();
+    if (slots.length === 0) {
       sendToClient(ws, {
         type: 'error',
         message:
@@ -1328,11 +1584,22 @@ wss.on('connection', (ws: WebSocket) => {
 
     closeLiveSession(false);
     isSessionClosing = false;
+    liveUserTranscriptBuf = '';
+    liveAiTranscriptBuf = '';
+    pendingToolExecutions = 0;
 
-    activeModel = configPayload?.model?.trim() || DEFAULT_LIVE_MODEL;
-    activeVoice = configPayload?.voiceName?.trim() || DEFAULT_VOICE_NAME;
-    const systemInstructionText =
-      configPayload?.systemInstruction?.trim() || TUTOR_SYSTEM_PROMPT;
+    isNgajarinLivePreset = configPayload?.preset === 'ngajarin_live';
+    const liveTeachingStyle: LiveTeachingStyle =
+      configPayload?.teachingStyle === 'direct' ? 'direct' : 'socratic';
+    activeVoice = isNgajarinLivePreset
+      ? LIVE_TUTOR_VOICE_NAME
+      : configPayload?.voiceName?.trim() || DEFAULT_VOICE_NAME;
+    const systemInstructionText = isNgajarinLivePreset
+      ? `${buildLiveTutorSystemPrompt(liveTeachingStyle)}${getActiveLearnedRulesPromptBlock('tutor')}`
+      : configPayload?.systemInstruction?.trim() || TUTOR_SYSTEM_PROMPT;
+    const toolsToAttach = isNgajarinLivePreset
+      ? LIVE_WHITEBOARD_TOOLS
+      : configPayload?.tools;
 
     const liveConfig: LiveConnectConfig = {
       responseModalities: [Modality.AUDIO],
@@ -1350,59 +1617,81 @@ wss.on('connection', (ws: WebSocket) => {
       outputAudioTranscription: {},
     };
 
-    if (configPayload?.tools && configPayload.tools.length > 0) {
-      liveConfig.tools = [{ functionDeclarations: configPayload.tools }];
+    if (toolsToAttach && toolsToAttach.length > 0) {
+      liveConfig.tools = [{ functionDeclarations: toolsToAttach }];
     }
 
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      console.log(`[Gemini] Connecting live session (model=${activeModel}, voice=${activeVoice})`);
+    // Try preferred Live models across configured API key pool.
+    // Prioritize gemini-3.1-flash-live-preview (handles concurrent audio + multi-tool calls reliably
+    // without 2.5-preview's 1007 CONTENT_TYPE_AUDIO collision).
+    const candidateModels = configPayload?.model?.trim()
+      ? [configPayload.model.trim()]
+      : [
+          'gemini-3.1-flash-live-preview',
+          'gemini-2.5-flash-native-audio-preview-12-2025',
+          'gemini-2.5-flash-native-audio-latest',
+        ];
 
-      const session = await ai.live.connect({
-        model: activeModel,
-        config: liveConfig,
-        callbacks: {
-          onopen: () => {
-            console.log('[Gemini] WebSocket transport opened');
-          },
-          onmessage: (message: LiveServerMessage) => {
-            handleGeminiMessage(message);
-          },
-          onerror: (event: ErrorEvent) => {
-            const errorMessage = event.message || 'Terjadi kesalahan pada koneksi Gemini Live API.';
-            console.error('[Gemini] Live session error:', errorMessage);
-            sendToClient(ws, { type: 'error', message: errorMessage });
-          },
-          onclose: (event: CloseEvent) => {
-            const reason = event.reason || `code ${event.code}`;
-            console.log(`[Gemini] Live session closed (${reason})`);
-            liveSession = null;
-            readySent = false;
-            if (!isSessionClosing) {
-              sendToClient(ws, { type: 'session_closed', reason });
-            }
-          },
-        },
-      });
+    let lastErr = 'Gagal terhubung ke Gemini Live API.';
+    for (const modelName of candidateModels) {
+      for (const slot of slots) {
+        try {
+          activeModel = modelName;
+          liveSessionApiKey = slot.apiKey;
+          console.log(
+            `[Gemini Live] Connecting (${slot.id}, model=${activeModel}, voice=${activeVoice}, preset=${isNgajarinLivePreset ? `ngajarin_live:${liveTeachingStyle}` : 'custom'})`
+          );
 
-      liveSession = session;
-
-      // Fallback ready signal in case the upstream already completed setup silently
-      setTimeout(() => {
-        if (liveSession === session && !readySent && ws.readyState === WebSocket.OPEN) {
-          readySent = true;
-          sendToClient(ws, {
-            type: 'ready',
+          const session = await slot.client.live.connect({
             model: activeModel,
-            voiceName: activeVoice,
+            config: liveConfig,
+            callbacks: {
+              onopen: () => {
+                console.log(`[Gemini Live] Transport opened (${slot.id}, ${activeModel})`);
+              },
+              onmessage: (message: LiveServerMessage) => {
+                handleGeminiMessage(message);
+              },
+              onerror: (event: ErrorEvent) => {
+                const errorMessage =
+                  event.message || 'Terjadi kesalahan pada koneksi Gemini Live API.';
+                console.error('[Gemini Live] Session error:', errorMessage);
+                sendToClient(ws, { type: 'error', message: errorMessage });
+              },
+              onclose: (event: CloseEvent) => {
+                const reason = event.reason || `code ${event.code}`;
+                console.log(`[Gemini Live] Session closed (${reason})`);
+                liveSession = null;
+                readySent = false;
+                if (!isSessionClosing) {
+                  sendToClient(ws, { type: 'session_closed', reason });
+                }
+              },
+            },
           });
+
+          liveSession = session;
+
+          // Fallback ready signal in case the upstream already completed setup silently
+          setTimeout(() => {
+            if (liveSession === session && !readySent && ws.readyState === WebSocket.OPEN) {
+              readySent = true;
+              sendToClient(ws, {
+                type: 'ready',
+                model: activeModel,
+                voiceName: activeVoice,
+              });
+            }
+          }, 1500);
+          return;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : String(err);
+          console.warn(`[Gemini Live] Connect failed (${slot.id}, ${modelName}): ${lastErr.slice(0, 120)}`);
         }
-      }, 1500);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gagal terhubung ke Gemini Live API.';
-      console.error('[Gemini] Failed to connect:', message);
-      sendToClient(ws, { type: 'error', message });
+      }
     }
+
+    sendToClient(ws, { type: 'error', message: lastErr });
   };
 
   ws.on('message', (raw: RawData) => {
@@ -1418,12 +1707,12 @@ wss.on('connection', (ws: WebSocket) => {
         break;
 
       case 'audio':
-        if (!liveSession) return;
+        if (!liveSession || !readySent || pendingToolExecutions > 0) return;
         try {
           liveSession.sendRealtimeInput({
             audio: {
               data: msg.data,
-              mimeType: msg.mimeType ?? 'audio/pcm;rate=16000',
+              mimeType: 'audio/pcm;rate=16000',
             },
           });
         } catch (err) {

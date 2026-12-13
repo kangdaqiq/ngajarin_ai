@@ -1,121 +1,116 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertCircle,
   Brain,
-  Mic,
-  MicOff,
   X,
   Zap,
 } from 'lucide-react';
 import { InteractiveCanvas } from './components/InteractiveCanvas';
 import { FloatingReferenceDock } from './components/FloatingReferenceDock';
-import { SubtitleOverlay } from './components/SubtitleOverlay';
+import { LiveTutorDock } from './components/LiveTutorDock';
 import { ChatInputBar } from './components/ChatInputBar';
-import { useLessonPlayer } from './hooks/useLessonPlayer';
-import { useVoiceChat } from './hooks/useVoiceChat';
+import { VoiceEqualizer } from './components/VoiceEqualizer';
+import { useLiveWhiteboardTutor } from './hooks/useLiveWhiteboardTutor';
+import ngajarinIcon from './assets/ngajarin-icon.png';
+import ngajarinWordmark from './assets/ngajarin-wordmark.png';
 import type { DiagramCanvasItem, QuranAyahCanvasItem, TeachingStyle } from './types/lesson';
 
-function resolveApiBaseUrl(): string {
-  const explicitApi = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
-  if (explicitApi) {
-    return explicitApi.replace(/\/$/, '');
-  }
-  // When accessed via a public/LAN host (e.g. https://tutorku.jagattech.my.id),
-  // use same-origin /api so Vite proxies cleanly to backend :8081 without Mixed Content errors.
-  if (
-    typeof window !== 'undefined' &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1'
-  ) {
-    return '';
-  }
-  const wsUrl = (import.meta.env.VITE_WS_URL as string | undefined)?.trim() || 'ws://localhost:8081';
-  return wsUrl
-    .replace(/^wss:\/\//i, 'https://')
-    .replace(/^ws:\/\//i, 'http://')
-    .replace(/\/$/, '');
-}
-
-const API_BASE_URL = resolveApiBaseUrl();
+const NOOP_VOICE_STATE = {
+  isSupported: false,
+  isEnabled: false,
+  isListening: false,
+  isMicAutoPaused: false,
+  hasMicMeter: false,
+  micLevel: 0,
+  noiseThreshold: 0.08,
+  effectiveThreshold: 0.08,
+  isAboveThreshold: false,
+  pendingTranscript: '',
+  liveInterimTranscript: '',
+  pendingFlushKey: 0,
+  silenceDelayMs: 2500,
+  autoSendMode: 'idle' as const,
+  voiceFeedbackNote: '',
+  onToggleVoiceChat: () => undefined,
+  onChangeNoiseThreshold: () => undefined,
+  onFlushPending: () => undefined,
+  onExtendPending: () => undefined,
+  onDiscardPending: () => undefined,
+};
 
 export function App() {
   const [teachingStyle, setTeachingStyle] = useState<TeachingStyle>('socratic');
+  const [headerBottom, setHeaderBottom] = useState<number>(58);
+  const headerRef = useRef<HTMLElement | null>(null);
 
-  const lesson = useLessonPlayer({
-    apiBaseUrl: API_BASE_URL,
-    voiceName: 'auto',
-    teachingStyle,
-  });
+  const liveTutor = useLiveWhiteboardTutor({ teachingStyle });
 
-  const isEvaluatingSocratic = Boolean(lesson.activeSocraticCard?.isEvaluating);
-  const isTutorPresenting =
-    lesson.isAiSpeaking ||
-    lesson.isSynthesizingAudio ||
-    (lesson.isPlaying && !lesson.isPaused && !lesson.isWaitingSocratic && !lesson.isWaitingChoice);
-
-  const voiceChat = useVoiceChat({
-    isAiSpeaking: lesson.isAiSpeaking,
-    isTutorPresenting,
-    currentSubtitle: lesson.subtitle,
-    isBusy: lesson.isLoadingLesson || lesson.isProcessingVoice || isEvaluatingSocratic,
-    isWaitingSocratic: lesson.isWaitingSocratic,
-    awaitingResponseTurnKey: lesson.awaitingResponseTurnKey,
-    onClearUtterance: (payload) => {
-      void lesson.handleVoiceUtterance(payload.text, payload.wasAiSpeaking);
-    },
-    onVoiceDropped: (payload) => {
-      lesson.logVoiceDropped(payload.text, payload.reason);
-    },
-  });
-
-  const activeError = voiceChat.voiceError || lesson.error;
-  const liveVoicePreview = voiceChat.pendingTranscript || voiceChat.liveInterimTranscript;
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 0) {
+        setHeaderBottom(Math.ceil(rect.bottom));
+      }
+    };
+    update();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
 
   const latestQuranCard =
-    [...lesson.items]
+    [...liveTutor.items]
       .reverse()
       .find((i): i is QuranAyahCanvasItem => i.kind === 'quran_ayah' && i.status === 'ready') ??
     null;
 
   const latestDiagramCard =
-    [...lesson.items]
+    [...liveTutor.items]
       .reverse()
       .find((i): i is DiagramCanvasItem => i.kind === 'diagram' && i.status === 'ready') ?? null;
 
-  const activeReferenceContext = lesson.activeSocraticCard
-    ? `${lesson.activeSocraticCard.question} ${
-        lesson.activeSocraticCard.attempts[lesson.activeSocraticCard.attempts.length - 1]
-          ?.probingQuestion || ''
-      }`
-    : lesson.subtitle;
+  const activeReferenceContext = liveTutor.activeSocraticCard
+    ? `${liveTutor.activeSocraticCard.question} ${liveTutor.activeSocraticCard.attempts[liveTutor.activeSocraticCard.attempts.length - 1]
+      ?.probingQuestion || ''
+    }`
+    : `${liveTutor.aiSubtitle} ${liveTutor.userSubtitle}`;
 
-  const isCurrentStepReferenceCard =
-    lesson.currentStepActionType === 'quran_ayah' ||
-    lesson.currentStepActionType === 'generate_diagram';
-
-  const handleToggleVoice = () => {
-    if (!voiceChat.isEnabled && lesson.isPlaying && !lesson.isPaused && !lesson.isWaitingSocratic && !lesson.isWaitingChoice) {
-      lesson.togglePlayPause();
-    }
-    void voiceChat.toggleVoiceChat();
-  };
+  const showNarratorStageEq =
+    (liveTutor.isAiSpeaking || Boolean(liveTutor.activeQuranRecitingKey)) &&
+    !liveTutor.isConnecting;
 
   return (
-    <main className="app-shell">
-      <header className="top-status-bar" aria-label="Status NgajarIn - Whiteboard AI Tutor">
-        <div className="brand-chip" title="NgajarIn - Whiteboard AI Tutor">
-          <span className="brand-dot" />
-          <span>
-            Ngajar<span className="brand-accent">In</span>
-          </span>
+    <main
+      className="app-shell"
+      style={{ '--header-bottom': `${headerBottom}px` } as CSSProperties}
+    >
+      <header
+        ref={headerRef}
+        className="top-status-bar"
+        aria-label="Status NgajarIn - Whiteboard AI Tutor"
+      >
+        <div className="brand-chip" title="NgajarIn — AI Tutor">
+          <img src={ngajarinIcon} alt="NgajarIn" className="brand-app-icon" draggable={false} />
+          <img
+            src={ngajarinWordmark}
+            alt="NgajarIn"
+            className="brand-wordmark"
+            draggable={false}
+          />
         </div>
 
-        <nav className="mode-switcher" aria-label="Pilih gaya belajar">
+        <nav className="mode-switcher" aria-label="Pilih gaya mengajar">
           <button
             type="button"
             className={`mode-tab ${teachingStyle === 'socratic' ? 'is-active' : ''}`}
             onClick={() => setTeachingStyle('socratic')}
-            title="Mode Socratic: memancing prediksi, pertanyaan balik, dan petunjuk bertingkat"
+            title="Guided Socratic: pondasi dulu, lalu Kartu Uji Logika & bimbingan bertahap"
           >
             <Brain size={14} />
             <span>Socratic</span>
@@ -124,73 +119,48 @@ export function App() {
             type="button"
             className={`mode-tab ${teachingStyle === 'direct' ? 'is-active' : ''}`}
             onClick={() => setTeachingStyle('direct')}
-            title="Mode Langsung: penjelasan cepat langkah demi langkah"
+            title="Mode Langsung: penjelasan runtut & cepat tanpa kuis otomatis"
           >
             <Zap size={14} />
             <span>Langsung</span>
           </button>
         </nav>
 
-        <button
-          type="button"
-          className={`voice-chat-toggle ${voiceChat.isEnabled ? 'is-on' : ''}`}
-          onClick={handleToggleVoice}
-          disabled={!voiceChat.isSupported}
-          title={
-            voiceChat.isEnabled
-              ? 'Matikan mikrofon'
-              : 'Aktifkan Voice Chat (otomatis ON kembali saat tutor meminta respon)'
-          }
-        >
-          {voiceChat.isEnabled ? <Mic size={14} /> : <MicOff size={14} />}
-          <span>{voiceChat.isEnabled ? 'Voice ON' : 'Voice Chat'}</span>
-        </button>
-
-        {voiceChat.isSupported && (
-          <button
-            type="button"
-            className={`voice-auto-toggle ${voiceChat.autoListenOnTurn ? 'is-on' : ''}`}
-            onClick={voiceChat.toggleAutoListenOnTurn}
-            title={
-              voiceChat.autoListenOnTurn
-                ? 'Auto-Mic ON: mic otomatis menyala saat tutor selesai bertanya (klik untuk matikan)'
-                : 'Auto-Mic OFF: tekan mic manual setiap kali ingin bicara (klik untuk aktifkan)'
-            }
-          >
-            <span>{voiceChat.autoListenOnTurn ? 'Auto-Mic ON' : 'Auto-Mic OFF'}</span>
-          </button>
-        )}
-
         <div className="status-indicator" role="status" aria-live="polite">
-          <span
-            className={`status-pulse ${
-              activeError
+          {!liveTutor.error &&
+            !liveTutor.isConnecting &&
+            (liveTutor.isAiSpeaking || Boolean(liveTutor.activeQuranRecitingKey)) ? (
+            <VoiceEqualizer
+              active
+              mode={liveTutor.activeQuranRecitingKey ? 'quran' : 'tutor'}
+              variant="header"
+            />
+          ) : (
+            <span
+              className={`status-pulse ${liveTutor.error
                 ? 'error'
-                : lesson.isLoadingLesson || lesson.isProcessingVoice || isEvaluatingSocratic
+                : liveTutor.isConnecting
                   ? 'connecting'
-                  : lesson.isSynthesizingAudio
-                    ? 'synthesizing'
-                    : lesson.isAiSpeaking
-                      ? 'speaking'
-                      : lesson.isWaitingSocratic
-                        ? 'drawing'
-                        : 'listening'
-            }`}
-          />
+                  : liveTutor.status === 'drawing' || Boolean(liveTutor.activeSocraticCard)
+                    ? 'drawing'
+                    : 'listening'
+                }`}
+            />
+          )}
           <span>
-            {lesson.isLoadingLesson
-              ? 'Menyusun rencana papan tulis…'
-              : lesson.isProcessingVoice
-                ? 'Memahami pertanyaanmu…'
-                : isEvaluatingSocratic
-                  ? 'Menyimak penalaranmu…'
-                  : lesson.isSynthesizingAudio
-                    ? 'Menyiapkan suara tutor…'
-                    : lesson.isAiSpeaking
-                      ? 'Tutor sedang menjelaskan…'
-                      : lesson.isWaitingSocratic
-                        ? 'Menunggu penalaranmu…'
-                        : lesson.topicTitle || 'Siap mengasah nalar bareng'}
+            {liveTutor.isConnecting
+              ? 'Menghubungkan Kak Arin…'
+              : liveTutor.activeQuranRecitingKey
+                ? 'Melantunkan ayat Al-Qur’an…'
+                : liveTutor.status === 'drawing'
+                  ? 'Kak Arin sedang menulis di papan…'
+                  : liveTutor.isAiSpeaking
+                    ? 'Kak Arin berbicara…'
+                    : liveTutor.activeSocraticCard
+                      ? 'Menunggu jawaban Uji Logikamu…'
+                      : liveTutor.isConnected
+                        ? 'Terhubung • Mendengarkan'
+                        : 'Belajar bareng Kak Arin di NgajarIn'}
           </span>
         </div>
       </header>
@@ -199,42 +169,60 @@ export function App() {
         quranCard={latestQuranCard}
         diagramCard={latestDiagramCard}
         activeContextText={activeReferenceContext}
-        isWaitingSocratic={lesson.isWaitingSocratic}
-        isCurrentStepReferenceCard={isCurrentStepReferenceCard}
-        activeQuranRecitingKey={lesson.activeQuranRecitingKey}
-        onPlayQuranAyah={lesson.playQuranAyah}
-        onStopQuranAudio={lesson.stopQuranAudio}
+        isWaitingSocratic={Boolean(liveTutor.activeSocraticCard)}
+        isCurrentStepReferenceCard={false}
+        activeQuranRecitingKey={liveTutor.activeQuranRecitingKey}
+        onPlayQuranAyah={liveTutor.playQuranAyah}
+        onStopQuranAudio={liveTutor.stopQuranAudio}
       />
 
       <InteractiveCanvas
-        items={lesson.items}
-        highlightBox={lesson.highlightBox}
-        cameraFocus={lesson.cameraFocus}
-        isFollowingTutor={lesson.isFollowingTutor}
-        isPaused={lesson.isPaused}
-        isBusy={lesson.isLoadingLesson}
-        activeQuranRecitingKey={lesson.activeQuranRecitingKey}
-        activeSocraticCardId={lesson.activeSocraticCard?.id ?? null}
-        isVoiceListening={voiceChat.isEnabled && voiceChat.isListening && !voiceChat.isMicAutoPaused}
-        liveVoiceTranscript={liveVoicePreview}
-        onManualCameraMove={lesson.onManualCameraMove}
-        onSelectChoice={(cardId, opt) => void lesson.selectChoiceOption(cardId, opt)}
-        onRetrySocraticCard={lesson.retrySocraticCard}
-        onPlayQuranAyah={lesson.playQuranAyah}
-        onPlayQuranAll={lesson.playQuranAll}
-        onStopQuranAudio={lesson.stopQuranAudio}
-        onChangeQuranQari={lesson.changeQuranQari}
+        items={liveTutor.items}
+        highlightBox={liveTutor.highlightBox}
+        cameraFocus={liveTutor.cameraFocus}
+        isFollowingTutor={liveTutor.isFollowingTutor}
+        isPaused={false}
+        isBusy={liveTutor.isConnecting}
+        activeQuranRecitingKey={liveTutor.activeQuranRecitingKey}
+        activeSocraticCardId={liveTutor.activeSocraticCard?.id ?? null}
+        isVoiceListening={liveTutor.isConnected && liveTutor.isMicActive && !liveTutor.isMicMuted}
+        liveVoiceTranscript=""
+        onManualCameraMove={liveTutor.onManualCameraMove}
+        onSelectChoice={() => undefined}
+        onRetrySocraticCard={liveTutor.retrySocraticCard}
+        onPlayQuranAyah={liveTutor.playQuranAyah}
+        onPlayQuranAll={liveTutor.playQuranAll}
+        onStopQuranAudio={liveTutor.stopQuranAudio}
+        onChangeQuranQari={liveTutor.changeQuranQari}
       />
 
       <div className="solvely-bottom-stack">
-        {activeError && (
+        {showNarratorStageEq && (
+          <div
+            className={`narrator-eq-stage ${liveTutor.activeQuranRecitingKey ? 'is-quran' : 'is-tutor'}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="narrator-eq-dot" aria-hidden="true" />
+            <span className="narrator-eq-name">
+              {liveTutor.activeQuranRecitingKey ? 'Murattal Al-Qur’an' : 'Kak Arin'}
+            </span>
+            <VoiceEqualizer
+              active
+              mode={liveTutor.activeQuranRecitingKey ? 'quran' : 'tutor'}
+              variant="stage"
+            />
+          </div>
+        )}
+
+        {liveTutor.error && (
           <div className="error-banner solvely-error-banner" role="alert">
             <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span style={{ flex: 1 }}>{activeError}</span>
+            <span style={{ flex: 1 }}>{liveTutor.error}</span>
             <button
               type="button"
               className="btn-icon-sm"
-              onClick={lesson.dismissError}
+              onClick={liveTutor.dismissError}
               aria-label="Tutup pesan error"
             >
               <X size={14} />
@@ -242,73 +230,42 @@ export function App() {
           </div>
         )}
 
-        <SubtitleOverlay
-          subtitle={lesson.subtitle}
-          archetype={lesson.archetype}
-          isFromCache={lesson.isFromCache}
-          currentStepNumber={lesson.currentStepNumber}
-          totalSteps={lesson.totalSteps}
-          isLoadingLesson={lesson.isLoadingLesson}
-          isSynthesizingAudio={lesson.isSynthesizingAudio}
-          isProcessingVoice={lesson.isProcessingVoice}
-          isEvaluatingSocratic={isEvaluatingSocratic}
-          isAiSpeaking={lesson.isAiSpeaking}
-          isPlaying={lesson.isPlaying}
-          isPaused={lesson.isPaused}
-          isWaitingChoice={lesson.isWaitingChoice}
-          isWaitingSocratic={lesson.isWaitingSocratic}
-          thinkingStage={lesson.thinkingStage}
-          isFollowingTutor={lesson.isFollowingTutor}
-          isSpeechMuted={lesson.isSpeechMuted}
-          playbackSpeed={lesson.playbackSpeed}
-          onPrevStep={lesson.prevStep}
-          onReplayStep={lesson.replayCurrentStep}
-          onTogglePlayPause={lesson.togglePlayPause}
-          onSkipStep={lesson.skipStep}
-          onFitAllBoard={lesson.fitAllBoard}
-          onFollowTutor={lesson.followTutor}
-          onToggleSpeed={lesson.toggleSpeed}
-          onToggleSpeechMute={lesson.toggleSpeechMute}
-          onRegenerateTopic={() => void lesson.regenerateCurrentTopic()}
-          onResetCanvas={lesson.resetCanvas}
-          onSubmitFeedback={lesson.submitStudentFeedback}
+        <LiveTutorDock
+          status={liveTutor.status}
+          teachingStyle={teachingStyle}
+          hasActiveSocraticCard={Boolean(liveTutor.activeSocraticCard)}
+          isConnected={liveTutor.isConnected}
+          isConnecting={liveTutor.isConnecting}
+          isMicActive={liveTutor.isMicActive}
+          isMicMuted={liveTutor.isMicMuted}
+          micLevel={liveTutor.micLevel}
+          micNotice={liveTutor.micNotice}
+          hasBoardItems={liveTutor.items.length > 0}
+          isFollowingTutor={liveTutor.isFollowingTutor}
+          onStartLive={() => void liveTutor.startLiveSession()}
+          onStopLive={liveTutor.stopLiveSession}
+          onToggleMicMute={liveTutor.toggleMicMute}
+          onClearBoard={liveTutor.clearBoard}
+          onFitAllBoard={liveTutor.fitAllBoard}
+          onFollowTutor={liveTutor.followTutor}
         />
 
         <ChatInputBar
-          isLoading={lesson.isLoadingLesson || lesson.isProcessingVoice}
-          isAiSpeaking={lesson.isAiSpeaking}
-          isSynthesizingAudio={lesson.isSynthesizingAudio}
-          hasActiveLesson={lesson.items.length > 0}
-          showSuggestions={lesson.items.length === 0}
-          activeSocraticCard={lesson.activeSocraticCard}
-          voice={{
-            isSupported: voiceChat.isSupported,
-            isEnabled: voiceChat.isEnabled,
-            isListening: voiceChat.isListening,
-            isMicAutoPaused: voiceChat.isMicAutoPaused,
-            hasMicMeter: voiceChat.hasMicMeter,
-            micLevel: voiceChat.micLevel,
-            noiseThreshold: voiceChat.noiseThreshold,
-            effectiveThreshold: voiceChat.effectiveThreshold,
-            isAboveThreshold: voiceChat.isAboveThreshold,
-            pendingTranscript: voiceChat.pendingTranscript,
-            liveInterimTranscript: voiceChat.liveInterimTranscript,
-            pendingFlushKey: voiceChat.pendingFlushKey,
-            silenceDelayMs: voiceChat.silenceDelayMs,
-            autoSendMode: voiceChat.autoSendMode,
-            voiceFeedbackNote: voiceChat.voiceFeedbackNote,
-            onToggleVoiceChat: handleToggleVoice,
-            onChangeNoiseThreshold: voiceChat.setNoiseThreshold,
-            onFlushPending: voiceChat.flushPendingUtterance,
-            onExtendPending: voiceChat.extendPendingTimer,
-            onDiscardPending: voiceChat.discardPendingUtterance,
-          }}
-          onSubmitPrompt={(prompt) => void lesson.startTopic(prompt)}
-          onAskFollowUp={(question) => void lesson.askTextFollowUp(question)}
-          onSubmitSocraticAnswer={(_cardId, ans) => void lesson.askTextFollowUp(ans)}
-          onRevealSocraticHint={lesson.revealSocraticHint}
-          onRevealSocraticAndContinue={lesson.revealSocraticAndContinue}
-          onStartNewTopic={lesson.resetCanvas}
+          isLoading={liveTutor.isConnecting}
+          isAiSpeaking={liveTutor.isAiSpeaking}
+          isSynthesizingAudio={false}
+          isLiveMode
+          isLiveConnected={liveTutor.isConnected}
+          hasActiveLesson={liveTutor.items.length > 0}
+          showSuggestions={liveTutor.items.length === 0 && !liveTutor.isConnected}
+          activeSocraticCard={liveTutor.activeSocraticCard}
+          voice={NOOP_VOICE_STATE}
+          onSubmitPrompt={(prompt) => void liveTutor.startLiveSession(prompt)}
+          onAskFollowUp={(question) => liveTutor.sendTextMessage(question)}
+          onSubmitSocraticAnswer={(cardId, ans) => liveTutor.submitSocraticAnswer(cardId, ans)}
+          onRevealSocraticHint={liveTutor.revealSocraticHint}
+          onRevealSocraticAndContinue={liveTutor.revealSocraticAndContinue}
+          onStartNewTopic={liveTutor.clearBoard}
         />
       </div>
     </main>

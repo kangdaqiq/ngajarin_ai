@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  attachAudioElementToAnalyser,
+  detachAudioElementFromAnalyser,
+} from '../utils/audioAnalyser';
+import {
+  findMatchingLineIndices,
+  isContiguousIndexRange,
+} from '../utils/textHighlightMatcher';
 import type {
   ActiveHighlightBox,
   CameraFocus,
@@ -6,6 +14,7 @@ import type {
   ChoiceCardCanvasItem,
   ChoiceOption,
   DiagramCanvasItem,
+  DiagramPartAnchor,
   HighlightRegion,
   InkColor,
   LessonArchetype,
@@ -28,6 +37,7 @@ interface UseLessonPlayerOptions {
   apiBaseUrl: string;
   voiceName?: string;
   teachingStyle?: TeachingStyle;
+  onRequestTeachingStyleChange?: (style: TeachingStyle) => void;
 }
 
 const VALID_INK_COLORS = new Set<InkColor>(['#1e293b', '#4f46e5', '#dc2626', '#059669']);
@@ -84,7 +94,12 @@ function estimateFallbackBox(item: CanvasBoardItem): { w: number; h: number } {
   }
   if (item.kind === 'quran_ayah') {
     const count = Math.max(1, item.ayahs.length);
-    return { w: 540, h: 112 + count * 165 + (item.highlightNote ? 54 : 0) };
+    const tajwidExtra = (item.tajwidHighlights?.length ?? 0) * 44;
+    const mufrodatExtra = item.mufrodat && item.mufrodat.length > 0 ? 78 : 0;
+    return {
+      w: 540,
+      h: 112 + count * 165 + tajwidExtra + mufrodatExtra + (item.highlightNote ? 54 : 0),
+    };
   }
   if (item.kind === 'socratic_card') {
     const hintsH = item.revealedHintsCount * 68;
@@ -138,6 +153,157 @@ function resolveNonOverlappingY(
     }
   }
   return Math.round(y);
+}
+
+function normalizePartAnchorKey(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectHighlightLabelsForDiagram(allSteps: LessonStep[], diagramId: string): string[] {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const s of allSteps) {
+    if (s.action.type !== 'highlight_box') continue;
+    const targetsThis = !s.action.targetId || s.action.targetId === diagramId;
+    if (!targetsThis) continue;
+    const raw = (s.action.label || '').trim();
+    const key = normalizePartAnchorKey(raw);
+    if (!raw || !key || seen.has(key)) continue;
+    seen.add(key);
+    labels.push(raw);
+  }
+  return labels.slice(0, 8);
+}
+
+function findMatchingDiagramAnchor(
+  partAnchors: Record<string, DiagramPartAnchor> | undefined,
+  label: string | undefined
+): DiagramPartAnchor | null {
+  if (!partAnchors || !label) return null;
+  const key = normalizePartAnchorKey(label);
+  if (!key) return null;
+  if (partAnchors[key]) return partAnchors[key]!;
+
+  const entries = Object.entries(partAnchors);
+  for (const [k, anchor] of entries) {
+    if (k.includes(key) || key.includes(k)) {
+      return anchor;
+    }
+  }
+
+  const tokens = key.split(' ').filter((t) => t.length >= 3);
+  let bestAnchor: DiagramPartAnchor | null = null;
+  let bestOverlap = 0;
+  for (const [k, anchor] of entries) {
+    const kTokens = new Set(k.split(' ').filter((t) => t.length >= 3));
+    const overlap = tokens.filter((t) => kTokens.has(t)).length;
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap;
+      bestAnchor = anchor;
+    }
+  }
+  return bestOverlap > 0 ? bestAnchor : null;
+}
+
+/**
+ * Maps Gemini Vision [ymin, xmin, ymax, xmax] (0..1000) accurately onto the actual
+ * rendered <img> rect inside DiagramCard, accounting for CSS `object-fit: contain` letterboxing!
+ */
+function mapBox2dToCanvasRect(
+  diagramItem: DiagramCanvasItem,
+  box2d: [number, number, number, number]
+): { targetX: number; targetY: number; width: number; height: number } {
+  const frameW = diagramItem.width;
+  const frameH = diagramItem.height;
+  let renderedW = frameW;
+  let renderedH = frameH;
+  let padLeft = 0;
+  let padTop = 0;
+
+  if (typeof document !== 'undefined') {
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(diagramItem.id)
+        : diagramItem.id.replace(/["\\]/g, '\\$&');
+    const cardEl = document.querySelector<HTMLElement>(`[data-board-item-id="${escaped}"]`);
+    const imgEl = cardEl?.querySelector<HTMLImageElement>('img.solvely-diagram-img');
+    if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+      const boxW = imgEl.clientWidth || frameW;
+      const boxH = imgEl.clientHeight || frameH;
+      const scale = Math.min(boxW / imgEl.naturalWidth, boxH / imgEl.naturalHeight);
+      renderedW = imgEl.naturalWidth * scale;
+      renderedH = imgEl.naturalHeight * scale;
+      padLeft = (boxW - renderedW) / 2;
+      padTop = (boxH - renderedH) / 2;
+    }
+  }
+
+  const [ymin, xmin, ymax, xmax] = box2d;
+  const pad = 6;
+  const rawX = diagramItem.x + padLeft + (xmin / 1000) * renderedW;
+  const rawY = diagramItem.y + padTop + (ymin / 1000) * renderedH;
+  const rawW = ((xmax - xmin) / 1000) * renderedW;
+  const rawH = ((ymax - ymin) / 1000) * renderedH;
+
+  return {
+    targetX: Math.round(rawX - pad),
+    targetY: Math.round(rawY - pad),
+    width: Math.max(36, Math.round(rawW + pad * 2)),
+    height: Math.max(36, Math.round(rawH + pad * 2)),
+  };
+}
+
+/**
+ * Measures exact canvas-space bounding box of matched child line/row DOM elements
+ * inside a HandwritingText or BoardTable card so text/table highlights wrap ONLY
+ * the exact matching lines (never blindly slicing 28%..72%).
+ */
+function measureMatchedChildRangeRect(
+  itemId: string,
+  itemX: number,
+  itemY: number,
+  attrName: 'data-hw-line-index' | 'data-table-row-index',
+  matchedIndices: number[]
+): { targetX: number; targetY: number; width: number; height: number } | null {
+  if (typeof document === 'undefined' || matchedIndices.length === 0) return null;
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(itemId)
+      : itemId.replace(/["\\]/g, '\\$&');
+  const cardEl = document.querySelector<HTMLElement>(`[data-board-item-id="${escaped}"]`);
+  if (!cardEl) return null;
+
+  const firstIdx = matchedIndices[0]!;
+  const lastIdx = matchedIndices[matchedIndices.length - 1]!;
+  const firstEl = cardEl.querySelector<HTMLElement>(`[${attrName}="${firstIdx}"]`);
+  const lastEl = cardEl.querySelector<HTMLElement>(`[${attrName}="${lastIdx}"]`);
+  if (!firstEl || !lastEl) return null;
+
+  const cardRect = cardEl.getBoundingClientRect();
+  const firstRect = firstEl.getBoundingClientRect();
+  const lastRect = lastEl.getBoundingClientRect();
+  if (cardRect.width <= 0 || firstRect.height <= 0) return null;
+
+  // Convert screen-space delta back to unscaled canvas-world coordinates
+  const scaleX = cardEl.offsetWidth > 0 ? cardRect.width / cardEl.offsetWidth : 1;
+  const scaleY = cardEl.offsetHeight > 0 ? cardRect.height / cardEl.offsetHeight : 1;
+  const relTop = (firstRect.top - cardRect.top) / scaleY;
+  const relBottom = (lastRect.bottom - cardRect.top) / scaleY;
+  const relLeft = (firstRect.left - cardRect.left) / scaleX;
+  const relWidth = Math.max(firstEl.offsetWidth, lastEl.offsetWidth, cardEl.offsetWidth);
+
+  const padX = 10;
+  const padY = 5;
+  return {
+    targetX: Math.round(itemX + relLeft - padX),
+    targetY: Math.round(itemY + relTop - padY),
+    width: Math.max(120, Math.round(relWidth + padX * 2)),
+    height: Math.max(32, Math.round(relBottom - relTop + padY * 2)),
+  };
 }
 
 function applyHighlightRegion(
@@ -371,6 +537,7 @@ export function useLessonPlayer({
   apiBaseUrl,
   voiceName = 'auto',
   teachingStyle = 'socratic',
+  onRequestTeachingStyleChange,
 }: UseLessonPlayerOptions): UseLessonPlayerReturn {
   const [items, setItems] = useState<CanvasBoardItem[]>([]);
   const [highlightBox, setHighlightBox] = useState<ActiveHighlightBox | null>(null);
@@ -464,12 +631,20 @@ export function useLessonPlayer({
   const stepTimerRef = useRef<number | null>(null);
   const pendingResumeNextIndexRef = useRef<number | null>(null);
   const waitingSocraticStepIndexRef = useRef<number | null>(null);
+  const skipRemainingSocraticRef = useRef<boolean>(false);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const quranAudioRef = useRef<HTMLAudioElement | null>(null);
   const quranPlayTokenRef = useRef<number>(0);
   const ttsCacheRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const imageCacheRef = useRef<
-    Map<string, Promise<{ dataUrl: string; sourceLabel?: string } | null>>
+    Map<
+      string,
+      Promise<{
+        dataUrl: string;
+        sourceLabel?: string;
+        partAnchors?: Record<string, DiagramPartAnchor>;
+      } | null>
+    >
   >(new Map());
 
   const clearStepTimer = useCallback(() => {
@@ -627,6 +802,7 @@ export function useLessonPlayer({
       activeAudio.onended = null;
       activeAudio.onerror = null;
       activeAudio.pause();
+      detachAudioElementFromAnalyser(activeAudio);
       activeAudio.src = '';
       activeAudioRef.current = null;
     }
@@ -821,26 +997,43 @@ export function useLessonPlayer({
       searchQuery: string | undefined,
       caption: string,
       width: number,
-      height: number
-    ): Promise<{ dataUrl: string; sourceLabel?: string } | null> => {
-      const key = `${searchQuery || caption || prompt}`.toLowerCase().trim();
+      height: number,
+      highlightLabels?: string[]
+    ): Promise<{
+      dataUrl: string;
+      sourceLabel?: string;
+      partAnchors?: Record<string, DiagramPartAnchor>;
+    } | null> => {
+      const labelsSig =
+        highlightLabels && highlightLabels.length > 0
+          ? `::${highlightLabels.map((l) => normalizePartAnchorKey(l)).sort().join('|')}`
+          : '';
+      const key = `${(searchQuery || caption || prompt).toLowerCase().trim()}${labelsSig}`;
       const existing = imageCacheRef.current.get(key);
       if (existing) return existing;
 
       const promise = fetch(`${apiBaseUrl}/api/generate-image`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, searchQuery, caption, width, height }),
+        body: JSON.stringify({ prompt, searchQuery, caption, width, height, highlightLabels }),
       })
         .then(async (res) => {
           if (!res.ok) {
             imageCacheRef.current.delete(key);
             return null;
           }
-          const data = (await res.json()) as { dataUrl?: string; sourceLabel?: string };
+          const data = (await res.json()) as {
+            dataUrl?: string;
+            sourceLabel?: string;
+            partAnchors?: Record<string, DiagramPartAnchor>;
+          };
           if (typeof data.dataUrl === 'string') {
             await preloadImageInBrowser(data.dataUrl, 8000);
-            return { dataUrl: data.dataUrl, sourceLabel: data.sourceLabel };
+            return {
+              dataUrl: data.dataUrl,
+              sourceLabel: data.sourceLabel,
+              partAnchors: data.partAnchors,
+            };
           }
           imageCacheRef.current.delete(key);
           return null;
@@ -864,9 +1057,17 @@ export function useLessonPlayer({
       caption: string,
       width: number,
       height: number,
-      sessionToken: number
+      sessionToken: number,
+      highlightLabels?: string[]
     ) => {
-      const data = await getOrFetchDiagramImage(prompt, searchQuery, caption, width, height);
+      const data = await getOrFetchDiagramImage(
+        prompt,
+        searchQuery,
+        caption,
+        width,
+        height,
+        highlightLabels
+      );
       if (runTokenRef.current !== sessionToken) return;
 
       if (data?.dataUrl) {
@@ -878,6 +1079,7 @@ export function useLessonPlayer({
                   status: 'ready',
                   imageUrl: data.dataUrl,
                   sourceLabel: data.sourceLabel,
+                  partAnchors: data.partAnchors,
                 }
               : item
           )
@@ -1043,6 +1245,7 @@ export function useLessonPlayer({
         const audio = new Audio(audioDataUrl);
         audio.playbackRate = playbackSpeedRef.current;
         activeAudioRef.current = audio;
+        attachAudioElementToAnalyser(audio);
 
         audio.onplaying = () => {
           const realMs =
@@ -1053,12 +1256,14 @@ export function useLessonPlayer({
         };
 
         audio.onended = () => {
+          detachAudioElementFromAnalyser(audio);
           if (activeAudioRef.current === audio) {
             activeAudioRef.current = null;
           }
           finishOnce();
         };
         audio.onerror = () => {
+          detachAudioElementFromAnalyser(audio);
           if (activeAudioRef.current === audio) {
             activeAudioRef.current = null;
           }
@@ -1104,6 +1309,7 @@ export function useLessonPlayer({
 
       const step = allSteps[index];
       if (!step) return;
+      let effectiveNarration = step.narration;
 
       setCurrentStepIndex(index);
       currentStepIndexRef.current = index;
@@ -1225,7 +1431,8 @@ export function useLessonPlayer({
           });
 
           if (!existing || existing.status !== 'ready') {
-            visualWaitingMessage = 'Menyiapkan gambar diagram sebelum menjelaskan…';
+            visualWaitingMessage = 'Menyiapkan gambar diagram & titik sorotan presisi…';
+            const diagramHighlightLabels = collectHighlightLabelsForDiagram(allSteps, itemId);
             visualReadyPromise = fetchDiagramImage(
               itemId,
               action.prompt || step.narration,
@@ -1233,7 +1440,8 @@ export function useLessonPlayer({
               action.caption || '',
               width,
               height,
-              sessionToken
+              sessionToken,
+              diagramHighlightLabels
             );
           }
           break;
@@ -1371,6 +1579,8 @@ export function useLessonPlayer({
                 endAyah,
                 qariId,
                 highlightNote: action.highlightNote,
+                tajwidHighlights: action.tajwidHighlights,
+                mufrodat: action.mufrodat,
                 ayahs: [],
                 status: 'loading',
                 x: targetX,
@@ -1422,8 +1632,67 @@ export function useLessonPlayer({
                 );
 
             let hlRect: { targetX: number; targetY: number; width: number; height: number };
+            let matchedIndices: number[] | undefined;
+            let isNonContiguous = false;
+
             if (targetItem) {
-              hlRect = applyHighlightRegion(computeItemBox(targetItem), action.region);
+              const visionAnchor =
+                targetItem.kind === 'diagram'
+                  ? findMatchingDiagramAnchor(targetItem.partAnchors, action.label)
+                  : null;
+              if (targetItem.kind === 'diagram' && visionAnchor) {
+                hlRect = mapBox2dToCanvasRect(targetItem, visionAnchor.box2d);
+              } else if (targetItem.kind === 'handwriting') {
+                const lines = targetItem.text
+                  .replace(/\\r\\n/g, '\n')
+                  .replace(/\\n/g, '\n')
+                  .replace(/\r\n/g, '\n')
+                  .split('\n');
+                const hits = findMatchingLineIndices(
+                  lines,
+                  action.matchText,
+                  action.label,
+                  step.narration
+                );
+                if (hits.length > 0) {
+                  matchedIndices = hits;
+                  isNonContiguous = !isContiguousIndexRange(hits);
+                  const measuredRange = measureMatchedChildRangeRect(
+                    targetItem.id,
+                    targetItem.x,
+                    targetItem.y,
+                    'data-hw-line-index',
+                    hits
+                  );
+                  hlRect = measuredRange ?? applyHighlightRegion(computeItemBox(targetItem), action.region);
+                } else {
+                  hlRect = applyHighlightRegion(computeItemBox(targetItem), action.region);
+                }
+              } else if (targetItem.kind === 'table') {
+                const rowTexts = targetItem.rows.map((r) => r.join(' '));
+                const hits = findMatchingLineIndices(
+                  rowTexts,
+                  action.matchText,
+                  action.label,
+                  step.narration
+                );
+                if (hits.length > 0) {
+                  matchedIndices = hits;
+                  isNonContiguous = !isContiguousIndexRange(hits);
+                  const measuredRange = measureMatchedChildRangeRect(
+                    targetItem.id,
+                    targetItem.x,
+                    targetItem.y,
+                    'data-table-row-index',
+                    hits
+                  );
+                  hlRect = measuredRange ?? applyHighlightRegion(computeItemBox(targetItem), action.region);
+                } else {
+                  hlRect = applyHighlightRegion(computeItemBox(targetItem), action.region);
+                }
+              } else {
+                hlRect = applyHighlightRegion(computeItemBox(targetItem), action.region);
+              }
             } else {
               hlRect = {
                 targetX: Number.isFinite(action.targetX) ? Number(action.targetX) : leftColumnX,
@@ -1437,6 +1706,9 @@ export function useLessonPlayer({
               id: `${step.stepId}-hl-${Date.now()}`,
               ...hlRect,
               label: action.label,
+              targetItemId: targetItem?.id,
+              matchedIndices,
+              isNonContiguous,
             });
 
             setCameraFocus({
@@ -1449,6 +1721,44 @@ export function useLessonPlayer({
         }
 
         case 'socratic_prompt': {
+          // If the student asked to switch to Direct Mode ("jangan tanya terus"), do NOT interrupt
+          // with another Socratic quiz pause — show the key summary straight on the board and keep flowing!
+          if (skipRemainingSocraticRef.current) {
+            const directSummary =
+              action.revealSummary ||
+              action.targetConcept ||
+              step.narration;
+            const summaryId = `${step.stepId}-direct-summary`;
+            commitPendingBoardVisual = () => {
+              setHighlightBox(null);
+              const others = itemsRef.current.filter((i) => i.id !== summaryId);
+              const targetX = leftColumnX;
+              const safeY = resolveNonOverlappingY(others, targetX, estimateBottomY(others) + 28, 24);
+              setItems([
+                ...others,
+                {
+                  kind: 'handwriting',
+                  id: summaryId,
+                  text: `Inti Penting:\n${directSummary}`,
+                  x: targetX,
+                  y: safeY,
+                  fontSize: 20,
+                  color: '#059669',
+                  isBold: false,
+                  underline: false,
+                  durationMs: 1200,
+                  syncState: 'done',
+                  syncNonce: ++syncNonceCounterRef.current,
+                  isActiveStep: true,
+                  instantComplete: true,
+                },
+              ]);
+              setCameraFocus({ x: targetX + 240, y: safeY + 70, zoom: 1 });
+            };
+            effectiveNarration = directSummary;
+            break;
+          }
+
           shouldPauseForSocratic = true;
           waitingSocraticStepIndexRef.current = index;
           const promptType = normalizePromptType(action.promptType);
@@ -1502,7 +1812,7 @@ export function useLessonPlayer({
               y: safeY,
               revealedHintsCount: 0,
               attempts: [],
-              maxAttempts: promptType === 'prediction' ? 2 : 4,
+              maxAttempts: promptType === 'prediction' ? 2 : 3,
               isEvaluating: false,
               isResolved: false,
             };
@@ -1520,7 +1830,11 @@ export function useLessonPlayer({
         case 'show_choice_card': {
           // Adaptive Mastery Gate: before finishing with the choice card, if any concept
           // still needs reinforcement, automatically run 1 short Remedial Teach-Back check!
-          if (!remedialInjectedForBatchRef.current && weakConceptsRef.current.length > 0) {
+          if (
+            !skipRemainingSocraticRef.current &&
+            !remedialInjectedForBatchRef.current &&
+            weakConceptsRef.current.length > 0
+          ) {
             const weak = weakConceptsRef.current.shift()!;
             remedialInjectedForBatchRef.current = true;
             shouldPauseForSocratic = true;
@@ -1680,7 +1994,7 @@ export function useLessonPlayer({
         }
         stepVisualRevealed = true;
         commitPendingBoardVisual?.();
-        setSubtitle(step.narration);
+        setSubtitle(effectiveNarration);
       };
 
       const advanceAfterStep = () => {
@@ -1741,8 +2055,8 @@ export function useLessonPlayer({
 
       // Prefetch current step audio (especially while waiting on diagram/math/quran) and immediate next step
       if (!isSpeechMutedRef.current) {
-        if (visualReadyPromise && step.narration) {
-          void getOrFetchNeuralTts(step.narration);
+        if (visualReadyPromise && effectiveNarration) {
+          void getOrFetchNeuralTts(effectiveNarration);
         }
         const next1 = allSteps[index + 1];
         if (next1?.narration) void getOrFetchNeuralTts(next1.narration);
@@ -1777,7 +2091,7 @@ export function useLessonPlayer({
           pendingResumeNextIndexRef.current = index;
           return;
         }
-        speakNarrationText(step.narration, sessionToken, advanceAfterStep, onAudioStarted);
+        speakNarrationText(effectiveNarration, sessionToken, advanceAfterStep, onAudioStarted);
       };
 
       if (visualReadyPromise) {
@@ -1818,6 +2132,7 @@ export function useLessonPlayer({
       setIsFollowingTutor(true);
       pendingResumeNextIndexRef.current = null;
       waitingSocraticStepIndexRef.current = null;
+      skipRemainingSocraticRef.current = false;
 
       const sessionToken = runTokenRef.current + 1;
       runTokenRef.current = sessionToken;
@@ -1970,12 +2285,15 @@ export function useLessonPlayer({
         // Immediately prefetch any diagram steps in the lesson so they appear instantaneously!
         for (const s of normalizedSteps) {
           if (s.action.type === 'generate_diagram') {
+            const diagId = s.action.id || `${s.stepId}-diag`;
+            const diagLabels = collectHighlightLabelsForDiagram(normalizedSteps, diagId);
             void getOrFetchDiagramImage(
               s.action.prompt || s.narration,
               s.action.searchQuery,
               s.action.caption || '',
               Number.isFinite(s.action.width) ? Math.max(280, s.action.width) : 440,
-              Number.isFinite(s.action.height) ? Math.max(220, s.action.height) : 340
+              Number.isFinite(s.action.height) ? Math.max(220, s.action.height) : 340,
+              diagLabels
             );
           }
         }
@@ -2217,8 +2535,62 @@ export function useLessonPlayer({
     [focusSocraticBottom, logClientLearningEvent, speakNarrationText]
   );
 
+  const focusDiagramPartByLabel = useCallback(
+    async (partLabel: string, sessionToken: number) => {
+      const cleanLabel = partLabel.trim();
+      if (!cleanLabel) return;
+      const latestDiagram = [...itemsRef.current]
+        .reverse()
+        .find((i): i is DiagramCanvasItem => i.kind === 'diagram' && i.status === 'ready');
+      if (!latestDiagram) return;
+
+      let anchor = findMatchingDiagramAnchor(latestDiagram.partAnchors, cleanLabel);
+
+      // If this part wasn't grounded yet, ask backend Vision Grounder (reuses cached image, 1 fast Vision call)
+      if (!anchor) {
+        const fetched = await getOrFetchDiagramImage(
+          latestDiagram.prompt,
+          undefined,
+          latestDiagram.caption,
+          latestDiagram.width,
+          latestDiagram.height,
+          [cleanLabel]
+        );
+        if (runTokenRef.current !== sessionToken) return;
+        if (fetched?.partAnchors) {
+          const merged = { ...(latestDiagram.partAnchors ?? {}), ...fetched.partAnchors };
+          setItems((prev) =>
+            prev.map((item) =>
+              item.kind === 'diagram' && item.id === latestDiagram.id
+                ? { ...item, partAnchors: merged }
+                : item
+            )
+          );
+          anchor = findMatchingDiagramAnchor(merged, cleanLabel);
+        }
+      }
+
+      if (runTokenRef.current !== sessionToken) return;
+      const rect = anchor
+        ? mapBox2dToCanvasRect(latestDiagram, anchor.box2d)
+        : applyHighlightRegion(computeItemBox(latestDiagram), 'full');
+
+      setHighlightBox({
+        id: `live-hl-${Date.now()}`,
+        ...rect,
+        label: cleanLabel,
+      });
+      setCameraFocus({
+        x: rect.targetX + rect.width / 2,
+        y: rect.targetY + rect.height / 2,
+        zoom: 1.08,
+      });
+    },
+    [getOrFetchDiagramImage]
+  );
+
   const revealSocraticAndContinue = useCallback(
-    (cardId: string) => {
+    (cardId: string, spokenOverride?: string) => {
       const target = itemsRef.current.find(
         (item): item is SocraticCardCanvasItem => item.kind === 'socratic_card' && item.id === cardId
       );
@@ -2226,10 +2598,11 @@ export function useLessonPlayer({
 
       const sessionToken = runTokenRef.current;
       const summary = target.revealSummary;
+      const spokenText = spokenOverride?.trim() || summary;
 
       logClientLearningEvent('socratic_revealed', {
         studentInput: 'Buka Penjelasan',
-        aiResponse: summary,
+        aiResponse: spokenText,
         meta: {
           promptType: target.promptType,
           question: target.question,
@@ -2263,11 +2636,11 @@ export function useLessonPlayer({
               : item
           )
         );
-        setSubtitle(summary);
+        setSubtitle(spokenText);
       };
 
       speakNarrationText(
-        summary,
+        spokenText,
         sessionToken,
         () => {
           revealSummaryOnCard();
@@ -2303,7 +2676,7 @@ export function useLessonPlayer({
             : item
         )
       );
-      setSubtitle('Kakak tutor sedang menyimak penalaranmu…');
+      setSubtitle('Kak Arin sedang menyimak penalaranmu…');
       if (trimmed.split(/\s+/).length >= 14) {
         showsCriticalThinkingRef.current = true;
       }
@@ -2379,8 +2752,12 @@ export function useLessonPlayer({
           return;
         }
 
-        // 3. Natural request to reveal explanation & continue
+        // 3. Natural request to reveal explanation & continue (and optionally switch to Direct Mode!)
         if (intent === 'reveal_explanation') {
+          if (evaluation.switchToDirectMode) {
+            skipRemainingSocraticRef.current = true;
+            onRequestTeachingStyleChange?.('direct');
+          }
           setItems((prev) =>
             prev.map((item) =>
               item.kind === 'socratic_card' && item.id === cardId
@@ -2388,7 +2765,7 @@ export function useLessonPlayer({
                 : item
             )
           );
-          revealSocraticAndContinue(cardId);
+          revealSocraticAndContinue(cardId, evaluation.feedbackNarration || undefined);
           return;
         }
 
@@ -2412,9 +2789,11 @@ export function useLessonPlayer({
           return;
         }
 
-        // 5. Student asked a clarifying side question / critical debate mid-Socratic (0 attempts consumed!)
-        if (intent === 'side_question_or_debate') {
-          showsCriticalThinkingRef.current = true;
+        // 5. Student asked to repeat explanation OR asked a clarifying side question / visual pointer mid-Socratic (0 attempts consumed!)
+        if (intent === 'side_question_or_debate' || intent === 'repeat_explanation') {
+          if (intent === 'side_question_or_debate') {
+            showsCriticalThinkingRef.current = true;
+          }
           appendConversationTurn('student', 'socratic', trimmed);
           const spokenSide = evaluation.probingQuestion
             ? `${evaluation.feedbackNarration} ${evaluation.probingQuestion}`
@@ -2433,7 +2812,9 @@ export function useLessonPlayer({
               )
             );
             setSubtitle(spokenSide);
-            if (evaluation.boardNote) {
+            if (evaluation.highlightPartLabel) {
+              void focusDiagramPartByLabel(evaluation.highlightPartLabel, sessionToken);
+            } else if (evaluation.boardNote) {
               appendDynamicBoardNote(evaluation.boardNote, '#4f46e5');
             } else {
               focusSocraticBottom(cardId);
@@ -2524,7 +2905,9 @@ export function useLessonPlayer({
                 : item
             )
           );
-          if (evaluation.boardNote) {
+          if (evaluation.highlightPartLabel) {
+            void focusDiagramPartByLabel(evaluation.highlightPartLabel, sessionToken);
+          } else if (evaluation.boardNote) {
             appendDynamicBoardNote(evaluation.boardNote, '#4f46e5');
           } else {
             focusSocraticBottom(cardId);
@@ -2565,7 +2948,9 @@ export function useLessonPlayer({
       appendDynamicBoardNote,
       buildSessionContext,
       clearStepTimer,
+      focusDiagramPartByLabel,
       focusSocraticBottom,
+      onRequestTeachingStyleChange,
       requestLesson,
       resumeAfterSocratic,
       revealSocraticAndContinue,
@@ -2581,8 +2966,10 @@ export function useLessonPlayer({
       if (!trimmed) return;
       const wordCount = trimmed.split(/\s+/).length;
 
-      // 1. Repeat exact active question from preserved card history (NEVER change context or waste an attempt!)
-      if (wordCount <= 12 && SOCRATIC_REPEAT_INTENT_RE.test(trimmed)) {
+      // 1. Repeat exact active question from preserved card history (NEVER hijack requests to repeat EXPLANATION/MATERI!)
+      const asksExplanationRepeat =
+        /\b(penjelasan|materi|jelasin|jelaskan|bukan\s+.*(?:pertanyaan|nanya|soal))\b/i.test(trimmed);
+      if (wordCount <= 12 && !asksExplanationRepeat && SOCRATIC_REPEAT_INTENT_RE.test(trimmed)) {
         const latestProbing = [...activeSocratic.attempts]
           .reverse()
           .find((a) => Boolean(a.probingQuestion))?.probingQuestion;
@@ -2779,7 +3166,7 @@ export function useLessonPlayer({
           case 'casual_chat': {
             const casualReply =
               data.replyNarration?.trim() ||
-              'Halo! Aku Kakak Tutor NgajarIn. Mau belajar materi SMA apa hari ini?';
+              'Halo! Aku Arina, panggil aja Kak Arin dari NgajarIn. Mau belajar materi PAI SMA apa hari ini?';
             const sessionToken = runTokenRef.current;
             stepExecTokenRef.current += 1;
             const resumeStepIndex = currentStepIndexRef.current + 1;
@@ -3009,7 +3396,7 @@ export function useLessonPlayer({
         if (data.intent === 'casual_chat' || itemsRef.current.length === 0) {
           const casualReply =
             data.replyNarration?.trim() ||
-            'Halo! Aku Kakak Tutor NgajarIn. Ada materi SMA atau soal yang ingin kita bahas bareng hari ini?';
+            'Halo! Aku Arina, panggil aja Kak Arin dari NgajarIn. Ada materi PAI SMA atau soal yang ingin kita bahas bareng hari ini?';
           appendConversationTurn('student', 'qa', trimmed);
           appendConversationTurn('tutor', 'qa', casualReply);
 

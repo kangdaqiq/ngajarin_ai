@@ -106,6 +106,37 @@ function computeRms(samples: Float32Array): number {
   return Math.min(1, Math.sqrt(sum / samples.length) * 3.5);
 }
 
+const PLAYBACK_BUCKET_SEC = 0.03;
+
+interface ScheduledEnvelopeSegment {
+  startTime: number;
+  endTime: number;
+  envelope: Float32Array;
+}
+
+function buildFloat32Envelope(samples: Float32Array, sampleRate: number): Float32Array {
+  const framesPerBucket = Math.max(1, Math.floor(sampleRate * PLAYBACK_BUCKET_SEC));
+  const bucketCount = Math.max(1, Math.ceil(samples.length / framesPerBucket));
+  const envelope = new Float32Array(bucketCount);
+  const stride = Math.max(1, Math.floor(framesPerBucket / 24));
+
+  for (let b = 0; b < bucketCount; b += 1) {
+    const start = b * framesPerBucket;
+    const end = Math.min(samples.length, start + framesPerBucket);
+    let sumSq = 0;
+    let count = 0;
+    for (let i = start; i < end; i += stride) {
+      const s = samples[i] ?? 0;
+      sumSq += s * s;
+      count += 1;
+    }
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    envelope[b] = Math.min(1, Math.pow(Math.min(1, rms * 4.2), 0.72));
+  }
+
+  return envelope;
+}
+
 export class AudioStreamer {
   private readonly callbacks: AudioStreamerCallbacks;
 
@@ -126,6 +157,7 @@ export class AudioStreamer {
   private playbackContext: AudioContext | null = null;
   private playbackGainNode: GainNode | null = null;
   private activeSources = new Set<AudioBufferSourceNode>();
+  private scheduledEnvelopes: ScheduledEnvelopeSegment[] = [];
   private nextPlaybackTime = 0;
   private isPlayingAudio = false;
 
@@ -326,7 +358,15 @@ export class AudioStreamer {
 
     const now = ctx.currentTime;
     const startAt = Math.max(now + 0.02, this.nextPlaybackTime);
-    this.nextPlaybackTime = startAt + audioBuffer.duration;
+    const endAt = startAt + audioBuffer.duration;
+    this.nextPlaybackTime = endAt;
+
+    const envelopeSegment: ScheduledEnvelopeSegment = {
+      startTime: startAt,
+      endTime: endAt,
+      envelope: buildFloat32Envelope(float32Samples, OUTPUT_SAMPLE_RATE),
+    };
+    this.scheduledEnvelopes.push(envelopeSegment);
 
     this.activeSources.add(source);
     if (!this.isPlayingAudio) {
@@ -337,13 +377,39 @@ export class AudioStreamer {
     source.onended = () => {
       source.disconnect();
       this.activeSources.delete(source);
+      const segIdx = this.scheduledEnvelopes.indexOf(envelopeSegment);
+      if (segIdx >= 0) {
+        this.scheduledEnvelopes.splice(segIdx, 1);
+      }
       if (this.activeSources.size === 0) {
         this.isPlayingAudio = false;
+        this.scheduledEnvelopes = [];
         this.callbacks.onPlaybackStateChange?.(false);
       }
     };
 
     source.start(startAt);
+  }
+
+  /**
+   * Returns sample-accurate RMS amplitude (0..1) of the currently playing 24kHz Live audio,
+   * or null if no audio is actively playing.
+   */
+  public getCurrentPlaybackLevel(): number | null {
+    if (!this.isPlayingAudio || !this.playbackContext || this.scheduledEnvelopes.length === 0) {
+      return null;
+    }
+    const t = this.playbackContext.currentTime;
+    for (let i = 0; i < this.scheduledEnvelopes.length; i += 1) {
+      const seg = this.scheduledEnvelopes[i];
+      if (!seg) continue;
+      if (t >= seg.startTime && t <= seg.endTime) {
+        const idx = Math.floor((t - seg.startTime) / PLAYBACK_BUCKET_SEC);
+        const clamped = Math.max(0, Math.min(seg.envelope.length - 1, idx));
+        return seg.envelope[clamped] ?? 0;
+      }
+    }
+    return 0.08;
   }
 
   /**
@@ -360,6 +426,7 @@ export class AudioStreamer {
       source.disconnect();
     }
     this.activeSources.clear();
+    this.scheduledEnvelopes = [];
     this.nextPlaybackTime = 0;
 
     if (this.isPlayingAudio) {

@@ -2,9 +2,10 @@ import type { TableCanvasItem } from '../types/lesson';
 
 interface BoardTableProps {
   item: TableCanvasItem;
+  highlightedRows?: Set<number>;
 }
 
-export function BoardTable({ item }: BoardTableProps) {
+export function BoardTable({ item, highlightedRows }: BoardTableProps) {
   return (
     <div
       data-board-item-id={item.id}
@@ -26,7 +27,11 @@ export function BoardTable({ item }: BoardTableProps) {
           </thead>
           <tbody>
             {item.rows.map((row, rIdx) => (
-              <tr key={rIdx}>
+              <tr
+                key={rIdx}
+                data-table-row-index={rIdx}
+                className={highlightedRows?.has(rIdx) ? 'is-row-highlighted' : undefined}
+              >
                 {row.map((cell, cIdx) => (
                   <td key={cIdx}>{cell}</td>
                 ))}

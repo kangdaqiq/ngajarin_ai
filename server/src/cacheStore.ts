@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { GEMINI_REASONING_MODELS, getThinkingConfigForModel } from './geminiModels.js';
+import { GEMINI_FAST_UTILITY_MODELS, getThinkingConfigForModel } from './geminiModels.js';
 import { runWithGeminiPool } from './geminiPool.js';
+import type { DiagramPartAnchor } from './diagramVisionGrounder.js';
 
 export type LessonArchetype =
   | 'visual_anatomy'
@@ -43,6 +44,7 @@ export interface CachedImageEntry {
   sourceTier: 'gemini_image' | 'wikimedia' | 'svg';
   sourceLabel: string;
   modelUsed: string;
+  partAnchors?: Record<string, DiagramPartAnchor>;
 }
 
 export interface CachedAudioEntry {
@@ -180,7 +182,7 @@ async function semanticMatchModuleId(
 
   try {
     const { value: parsed } = await runWithGeminiPool(
-      GEMINI_REASONING_MODELS,
+      GEMINI_FAST_UTILITY_MODELS,
       'CacheMatch',
       async (client, model) => {
         const thinkingConfig = getThinkingConfigForModel(model, 'low');
@@ -377,6 +379,7 @@ export async function getCachedImage(cacheKeyInput: string): Promise<CachedImage
       sourceTier: meta.sourceTier,
       sourceLabel: meta.sourceLabel,
       modelUsed: meta.modelUsed,
+      partAnchors: meta.partAnchors,
     };
   } catch {
     return null;
@@ -410,9 +413,32 @@ export async function saveCachedImage(
       sourceTier: entry.sourceTier,
       sourceLabel: entry.sourceLabel,
       modelUsed: entry.modelUsed,
+      ...(entry.partAnchors ? { partAnchors: entry.partAnchors } : {}),
     }),
     'utf8'
   );
+}
+
+export async function mergeCachedImagePartAnchors(
+  cacheKeyInput: string,
+  newAnchors: Record<string, DiagramPartAnchor>
+): Promise<void> {
+  if (Object.keys(newAnchors).length === 0) return;
+  await ensureCacheDirs();
+  const hash = sha256Short(cacheKeyInput.toLowerCase().trim());
+  const metaPath = path.join(IMAGES_DIR, `${hash}.json`);
+  try {
+    const rawMeta = await fs.readFile(metaPath, 'utf8');
+    const meta = JSON.parse(rawMeta) as Record<string, unknown>;
+    const existing =
+      meta.partAnchors && typeof meta.partAnchors === 'object'
+        ? (meta.partAnchors as Record<string, DiagramPartAnchor>)
+        : {};
+    meta.partAnchors = { ...existing, ...newAnchors };
+    await fs.writeFile(metaPath, JSON.stringify(meta), 'utf8');
+  } catch {
+    // Non-fatal if image meta was not persisted yet
+  }
 }
 
 // =========================================================================

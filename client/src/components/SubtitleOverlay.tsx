@@ -33,6 +33,7 @@ interface SubtitleOverlayProps {
   isProcessingVoice: boolean;
   isEvaluatingSocratic: boolean;
   isAiSpeaking: boolean;
+  isRecitingQuran?: boolean;
   isPlaying: boolean;
   isPaused: boolean;
   isWaitingChoice: boolean;
@@ -92,6 +93,7 @@ export function SubtitleOverlay({
   isProcessingVoice,
   isEvaluatingSocratic,
   isAiSpeaking,
+  isRecitingQuran = false,
   isPlaying,
   isPaused,
   isWaitingChoice,
@@ -149,10 +151,11 @@ export function SubtitleOverlay({
       : isEvaluatingSocratic
         ? 'Menyimak penalaranmu…'
         : isSynthesizingAudio
-          ? 'Menyiapkan suara tutor…'
+          ? 'Menyiapkan suara Kak Arin…'
           : null;
 
   const isProcessing = Boolean(processingMessage);
+  const isSpeakingNow = !isProcessing && (isAiSpeaking || isRecitingQuran);
 
   if (totalSteps === 0 && !subtitle && !isProcessing) {
     return null;
@@ -167,13 +170,13 @@ export function SubtitleOverlay({
         ? `Langkah ${Math.min(currentStepNumber, totalSteps)}/${totalSteps}`
         : isProcessing
           ? 'Memproses'
-          : 'Kakak Tutor';
+          : 'Kak Arin';
 
   return (
     <div
       className={`solvely-subtitle-bar ${captionsVisible ? '' : 'is-compact'} ${
         isProcessing ? 'is-processing' : ''
-      }`}
+      } ${isSpeakingNow ? (isRecitingQuran ? 'is-speaking is-reciting-quran' : 'is-speaking') : ''}`}
       role="region"
       aria-label="Kontrol dan teks suara tutor"
     >
@@ -237,9 +240,13 @@ export function SubtitleOverlay({
               <span>{processingMessage}</span>
             </span>
           )}
-          {!processingMessage && isAiSpeaking && (
-            <span className="solvely-speaking-pill" title="Tutor sedang berbicara">
+          {isSpeakingNow && (
+            <span
+              className={`solvely-speaking-pill ${isRecitingQuran ? 'is-quran' : ''}`}
+              title={isRecitingQuran ? 'Murattal Al-Qur’an sedang diputar' : 'Kak Arin sedang berbicara'}
+            >
               <AudioLines size={12} />
+              <span>{isRecitingQuran ? 'Murattal' : 'Kak Arin'}</span>
             </span>
           )}
           {isFromCache && !processingMessage && (
@@ -302,10 +309,13 @@ export function SubtitleOverlay({
             <span>{processingMessage}</span>
           </span>
         )}
-        {!captionsVisible && !processingMessage && isAiSpeaking && (
-          <span className="solvely-speaking-pill" title="Tutor sedang berbicara">
+        {!captionsVisible && isSpeakingNow && (
+          <span
+            className={`solvely-speaking-pill ${isRecitingQuran ? 'is-quran' : ''}`}
+            title={isRecitingQuran ? 'Murattal Al-Qur’an sedang diputar' : 'Kak Arin sedang berbicara'}
+          >
             <AudioLines size={12} />
-            <span>Berbicara</span>
+            <span>{isRecitingQuran ? 'Murattal' : 'Kak Arin'}</span>
           </span>
         )}
         <button

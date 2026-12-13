@@ -39,6 +39,8 @@ interface ChatInputBarProps {
   isLoading: boolean;
   isAiSpeaking: boolean;
   isSynthesizingAudio?: boolean;
+  isLiveMode?: boolean;
+  isLiveConnected?: boolean;
   hasActiveLesson: boolean;
   showSuggestions: boolean;
   activeSocraticCard: SocraticCardCanvasItem | null;
@@ -51,17 +53,125 @@ interface ChatInputBarProps {
   onStartNewTopic: () => void;
 }
 
-const QUICK_TOPICS = [
-  'Jelaskan struktur DNA Double Helix dan fungsinya',
-  'Jelaskan struktur inti sel (Nukleus) dan bagiannya',
-  'Jelaskan proses fotosintesis pada tumbuhan',
-  'Jelaskan makna dan hukum tajwid Surat Al-Ikhlas',
-] as const;
+type PaiElementId = 'quran' | 'akidah' | 'akhlak' | 'fikih' | 'spi';
+
+const PAI_ELEMENTS: ReadonlyArray<{
+  id: PaiElementId;
+  label: string;
+  topics: ReadonlyArray<{ label: string; prompt: string }>;
+}> = [
+  {
+    id: 'quran',
+    label: "Al-Qur'an & Tajwid",
+    topics: [
+      {
+        label: "Tajwid & Makna Al-Ma'idah: 48",
+        prompt:
+          "Jelaskan makna kandungan, mufrodat, dan hukum tajwid QS. Al-Ma'idah ayat 48 tentang Fastabiqul Khairat untuk tingkat SMA",
+      },
+      {
+        label: 'Berpikir Kritis (Ali Imran: 190–191)',
+        prompt:
+          'Jelaskan kandungan ayat, mufrodat, dan hukum tajwid QS. Ali Imran ayat 190-191 tentang berpikir kritis dan Ulul Albab untuk SMA',
+      },
+      {
+        label: 'Hukum Tajwid Surat Al-Ikhlas',
+        prompt:
+          'Jelaskan makna tauhid dan bedah hukum tajwid (Qalqalah, Alif Lam, Mad, Idgham) pada Surat Al-Ikhlas ayat 1-4 untuk SMA',
+      },
+    ],
+  },
+  {
+    id: 'akidah',
+    label: 'Akidah',
+    topics: [
+      {
+        label: "Syu'abul Iman (Cabang Iman)",
+        prompt: "Jelaskan hakikat Syu'abul Iman (cabang-cabang iman) beserta 3 dimensinya (hati, lisan, perbuatan) untuk PAI SMA",
+      },
+      {
+        label: 'Qadha, Qadar & Ikhtiar',
+        prompt:
+          'Jelaskan perbedaan Qadha dan Qadar, takdir Muallaq vs Mubram, serta kaitan ikhtiar dan tawakal untuk PAI SMA',
+      },
+      {
+        label: 'Iman kepada Hari Akhir',
+        prompt:
+          'Jelaskan konsep Iman kepada Hari Akhir, tahapan peristiwa setelah kiamat, dan hikmahnya bagi perilaku pelajar SMA',
+      },
+    ],
+  },
+  {
+    id: 'akhlak',
+    label: 'Akhlak',
+    topics: [
+      {
+        label: 'Sabar & Ujian (Al-Baqarah: 155–156)',
+        prompt:
+          'Jelaskan konsep Sabar dalam menghadapi musibah dan ujian berdasarkan QS. Al-Baqarah ayat 155-156, klasifikasi sabar, dan hikmahnya untuk SMA',
+      },
+      {
+        label: 'Adab Medsos & Tabayyun',
+        prompt:
+          'Jelaskan adab bermedia sosial dalam Islam dan prinsip Tabayyun berdasarkan QS. Al-Hujurat ayat 6 untuk pelajar SMA',
+      },
+      {
+        label: "Syaja'ah (Berani Membela Kebenaran)",
+        prompt:
+          "Jelaskan makna Syaja'ah, pembagiannya, dan contoh penerapan keberanian moral dalam kehidupan pelajar SMA",
+      },
+    ],
+  },
+  {
+    id: 'fikih',
+    label: 'Fikih',
+    topics: [
+      {
+        label: 'Fikih Shalat Lengkap',
+        prompt:
+          'Jelaskan materi PAI tentang shalat secara lengkap untuk SMA mencakup definisi, syarat wajib, syarat sah, dan 13 rukun shalat',
+      },
+      {
+        label: '8 Mustahik & Hitung Zakat Mal',
+        prompt:
+          'Jelaskan 8 golongan penerima zakat (Mustahik) berdasarkan QS. At-Taubah ayat 60 serta simulasi cara menghitung Zakat Mal tabungan',
+      },
+      {
+        label: 'Ilmu Waris (Mawaris) & Simulasi',
+        prompt:
+          'Jelaskan dasar Ilmu Waris (Mawaris) dalam Islam, pembagian ahli waris Dzawil Furudh dan Ashabah, serta 1 contoh studi kasus perhitungannya',
+      },
+    ],
+  },
+  {
+    id: 'spi',
+    label: 'Sejarah Islam',
+    topics: [
+      {
+        label: 'Dakwah Makkah & Madinah',
+        prompt:
+          'Jelaskan substansi dan strategi dakwah Nabi Muhammad SAW periode Makkah dibandingkan dengan periode Madinah untuk PAI SMA',
+      },
+      {
+        label: 'Kejayaan Daulah Abbasiyah',
+        prompt:
+          'Jelaskan faktor kemajuan peradaban dan ilmu pengetahuan Islam pada masa kejayaan Daulah Abbasiyah serta tokoh ilmuwannya',
+      },
+      {
+        label: 'Islam Nusantara & Wali Songo',
+        prompt:
+          'Jelaskan teori masuknya Islam ke Nusantara dan strategi dakwah kultural Wali Songo secara damai untuk PAI SMA',
+      },
+    ],
+  },
+];
 
 export function ChatInputBar({
   isLoading,
   isAiSpeaking,
   isSynthesizingAudio = false,
+  isLiveMode = false,
+  isLiveConnected = false,
   hasActiveLesson,
   showSuggestions,
   activeSocraticCard,
@@ -74,7 +184,10 @@ export function ChatInputBar({
   onStartNewTopic,
 }: ChatInputBarProps) {
   const [input, setInput] = useState('');
+  const [selectedPaiElement, setSelectedPaiElement] = useState<PaiElementId>('quran');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const activePaiGroup =
+    PAI_ELEMENTS.find((el) => el.id === selectedPaiElement) ?? PAI_ELEMENTS[0]!;
 
   const isSocraticMode = Boolean(activeSocraticCard && !activeSocraticCard.isResolved);
   const isEvaluatingSocratic = Boolean(activeSocraticCard?.isEvaluating);
@@ -120,19 +233,35 @@ export function ChatInputBar({
 
   return (
     <div className={`solvely-chat-dock ${isSocraticMode ? 'is-socratic-turn' : ''}`}>
-      {/* Quick topic chips when canvas is empty */}
+      {/* 5 Elemen Kurikulum PAI SMA when canvas is empty */}
       {showSuggestions && !isLoading && (
-        <div className="solvely-suggestions">
-          {QUICK_TOPICS.map((topic) => (
-            <button
-              key={topic}
-              type="button"
-              className="solvely-suggestion-chip"
-              onClick={() => onSubmitPrompt(topic)}
-            >
-              {topic}
-            </button>
-          ))}
+        <div className="solvely-pai-picker">
+          <div className="solvely-pai-tabs" role="tablist" aria-label="Pilih elemen PAI SMA">
+            {PAI_ELEMENTS.map((el) => (
+              <button
+                key={el.id}
+                type="button"
+                role="tab"
+                aria-selected={selectedPaiElement === el.id}
+                className={`solvely-pai-tab ${selectedPaiElement === el.id ? 'is-active' : ''}`}
+                onClick={() => setSelectedPaiElement(el.id)}
+              >
+                {el.label}
+              </button>
+            ))}
+          </div>
+          <div className="solvely-suggestions">
+            {activePaiGroup.topics.map((topic) => (
+              <button
+                key={topic.label}
+                type="button"
+                className="solvely-suggestion-chip"
+                onClick={() => onSubmitPrompt(topic.prompt)}
+              >
+                {topic.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -186,7 +315,7 @@ export function ChatInputBar({
         }`}
       >
         {/* Integrated compact Voice status + Live Transcript + 3s Countdown */}
-        {voice.isEnabled && (
+        {!isLiveMode && voice.isEnabled && (
           <div className="solvely-dock-voice-strip" role="status" aria-live="polite">
             <div className="solvely-dock-voice-top">
               <span
@@ -201,9 +330,9 @@ export function ChatInputBar({
                 <ShieldCheck size={13} />
                 <span>
                   {isSynthesizingAudio
-                    ? 'Menyiapkan Suara Tutor…'
+                    ? 'Menyiapkan Suara Kak Arin…'
                     : voice.isMicAutoPaused
-                      ? 'Mic Jeda Saat Tutor Bicara'
+                      ? 'Mic Jeda Saat Kak Arin Bicara'
                       : isAiSpeaking
                         ? 'Proteksi Gema Aktif'
                         : isSocraticMode
@@ -319,7 +448,7 @@ export function ChatInputBar({
 
         {/* Unified Voice Orb + Text Fallback Row */}
         <form className="solvely-chat-form" onSubmit={handleSubmit}>
-          {hasActiveLesson && (
+          {!isLiveMode && hasActiveLesson && (
             <button
               type="button"
               className="solvely-new-topic-btn"
@@ -332,7 +461,7 @@ export function ChatInputBar({
             </button>
           )}
 
-          {voice.isSupported && (
+          {!isLiveMode && voice.isSupported && (
             <button
               type="button"
               className={`solvely-voice-orb ${
@@ -347,7 +476,7 @@ export function ChatInputBar({
               title={
                 voice.isEnabled
                   ? 'Matikan Voice Chat hands-free'
-                  : 'Aktifkan Voice Chat hands-free untuk bicara langsung dengan tutor'
+                  : 'Aktifkan Voice Chat hands-free untuk ngobrol langsung dengan Kak Arin'
               }
               aria-label={voice.isEnabled ? 'Matikan Voice Chat' : 'Aktifkan Voice Chat'}
             >
@@ -360,15 +489,21 @@ export function ChatInputBar({
             type="text"
             className="solvely-chat-input"
             placeholder={
-              isSocraticMode
-                ? voice.isEnabled && !voice.isMicAutoPaused
-                  ? 'Langsung bicara jawabanmu — atau ketik di sini…'
-                  : activeSocraticCard && activeSocraticCard.attempts.length > 0
-                    ? 'Jawab pertanyaan pancingan di atas…'
-                    : 'Tulis dugaan & alasanmu di sini…'
-                : hasActiveLesson
-                  ? 'Tanya lanjutan tentang materi di papan…'
-                  : 'Ucapkan atau ketik topik pelajaran apa saja…'
+              isLiveMode
+                ? isSocraticMode
+                  ? 'Jawab Uji Logika lewat suara — atau ketik / pilih dugaan di sini…'
+                  : isLiveConnected
+                    ? 'Ketik pesan ke Kak Arin Live (atau langsung bicara via mic)…'
+                    : 'Ketik topik PAI untuk langsung mulai ngobrol Live…'
+                : isSocraticMode
+                  ? voice.isEnabled && !voice.isMicAutoPaused
+                    ? 'Langsung bicara jawabanmu — atau ketik di sini…'
+                    : activeSocraticCard && activeSocraticCard.attempts.length > 0
+                      ? 'Jawab pertanyaan pancingan di atas…'
+                      : 'Tulis dugaan & alasanmu di sini…'
+                  : hasActiveLesson
+                    ? 'Tanya lanjutan tentang materi di papan…'
+                    : 'Ucapkan atau ketik bab PAI SMA (mis. Tajwid, Zakat Mal, Mawaris)…'
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -392,8 +527,26 @@ export function ChatInputBar({
             {busy ? (
               <>
                 <Loader2 size={16} className="solvely-spin" />
-                <span>{isEvaluatingSocratic ? 'Menyimak…' : 'Menyusun…'}</span>
+                <span>
+                  {isLiveMode
+                    ? 'Menghubungkan…'
+                    : isEvaluatingSocratic
+                      ? 'Menyimak…'
+                      : 'Menyusun…'}
+                </span>
               </>
+            ) : isLiveMode ? (
+              isSocraticMode ? (
+                <>
+                  <Send size={15} />
+                  <span>Jawab</span>
+                </>
+              ) : (
+                <>
+                  <Send size={15} />
+                  <span>{isLiveConnected ? 'Kirim' : 'Mulai Live'}</span>
+                </>
+              )
             ) : isSocraticMode ? (
               <>
                 <Send size={15} />

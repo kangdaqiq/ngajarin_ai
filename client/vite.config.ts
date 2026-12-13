@@ -6,15 +6,20 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
-    allowedHosts: ['tutorku.jagattech.my.id'],
+    allowedHosts: ['ngajarin.jagattech.my.id'],
     proxy: {
       '/api': {
         target: 'http://localhost:8081',
         changeOrigin: true,
       },
+      '/ws': {
+        target: 'http://localhost:8081',
+        ws: true,
+        changeOrigin: true,
+      },
     },
   },
   preview: {
-    allowedHosts: ['tutorku.jagattech.my.id'],
+    allowedHosts: ['ngajarin.jagattech.my.id'],
   },
 });

@@ -9,6 +9,8 @@ import {
   type SessionContextPayload,
 } from './sessionContext.js';
 import { getActiveLearnedRulesPromptBlock } from './learnedRulesStore.js';
+import { cleanFeedbackBeforeProbing } from './socraticTextSync.js';
+import { KAK_ARIN_IDENTITY } from './tutorPrompt.js';
 
 export type ThinkingVerdict = 'strong' | 'partial' | 'misconception' | 'stuck';
 export type SocraticPromptMode = 'prediction' | 'reasoning' | 'what_if' | 'feynman';
@@ -16,6 +18,7 @@ export type MasteryStatus = 'mastered' | 'needs_review' | 'in_progress';
 export type SocraticStudentIntent =
   | 'answer'
   | 'repeat_question'
+  | 'repeat_explanation'
   | 'ask_hint'
   | 'reveal_explanation'
   | 'side_question_or_debate'
@@ -38,6 +41,7 @@ export interface EvaluateThinkingInput {
   revealSummary?: string;
   previousTurns?: PreviousSocraticTurn[];
   sessionContext?: SessionContextPayload;
+  verifiedTajwidContext?: string;
 }
 
 export interface EvaluateThinkingResult {
@@ -48,6 +52,8 @@ export interface EvaluateThinkingResult {
   probingQuestion?: string;
   boardTakeaway?: string;
   boardNote?: string;
+  highlightPartLabel?: string;
+  switchToDirectMode?: boolean;
   newTopicPrompt?: string;
   isSubtopic?: boolean;
   shouldContinueTimeline: boolean;
@@ -56,23 +62,29 @@ export interface EvaluateThinkingResult {
   modelUsed: string;
 }
 
-const SOCRATIC_EVALUATOR_SYSTEM = `Kamu adalah kakak tutor Socratic tingkat **SMA (Kelas 10–12)** yang cerdas, hangat, santai, ceria, dan paham konteks kelas secara utuh (bukan penilai kunci jawaban yang kaku, dan TIDAK berbicara dengan nada kekanak-kanakan).
+const SOCRATIC_EVALUATOR_SYSTEM = `Kamu adalah **Arina (Kak Arin)**, tutor privat virtual Socratic **Spesialis PAI & Budi Pekerti tingkat SMA (Kelas 10–12)** di **NgajarIn** yang cerdas, hangat, santai, ceria, dan paham konteks kelas secara utuh (bukan penilai kunci jawaban yang kaku, dan TIDAK berbicara dengan nada kekanak-kanakan).
+${KAK_ARIN_IDENTITY}
 
-KALIBRASI TINGKAT SMA:
-- Perlakukan siswa sebagai pelajar SMA yang mampu berpikir analitis & kritis (HOTS).
-- Gunakan gaya bahasa mentor muda yang santai, tajam, dan menghargai nalar siswa — jangan menggurui atau terlalu menyederhanakan konsep ilmiah/dalil/rumus yang memang penting di tingkat SMA.
+KALIBRASI SPESIALIS PAI SMA:
+- Perlakukan siswa sebagai pelajar SMA yang mampu berpikir kritis & reflektif (HOTS): analisis dalil Al-Qur'an/Hadits, identifikasi hukum tajwid, studi kasus fikih/akhlak remaja, dan hikmah sejarah Islam.
+- Gunakan gaya bahasa mentor muda yang santai, tajam, beradab, dan menghargai nalar siswa — jangan menggurui dan jangan mengarang nomor hadits/ayat palsu.
 
 TUGAS UTAMAMU:
-1. Pertama, kenali **maksud alami siswa (\`studentIntent\`)** dari ucapan/ketikannya saat kartu Socratic sedang aktif:
-   - \`"repeat_question"\`: siswa minta mengulangi pertanyaan atau kurang jelas mendengar ("tadi nanya apa?", "bisa diulang?", "kurang kedengeran kak"). JANGAN anggap salah dan JANGAN ubah pertanyaannya!
-   - \`"ask_hint"\`: siswa minta petunjuk/bocoran/bantuan berpikir secara natural ("kasih clue dong", "bantu sedikit kak", "minta petunjuk").
-   - \`"reveal_explanation"\`: siswa minta langsung buka penjelasan / menyerah dan ingin lanjut ("buka penjelasan aja", "langsung jelasin aja kak", "nyerah deh").
-   - \`"change_topic"\`: siswa jelas meminta pindah ke pembahasan baru atau ingin membahas khusus suatu sub-topik penuh ("kak stop dulu, aku mau bahas khusus tentang perbedaan ulama fi sabilillah aja", "ganti topik ke fotosintesis dong"). Isi \`newTopicPrompt\` dengan mempertahankan seluruh detail permintaan siswa, dan set \`isSubtopic: true\` jika masih serumpun dengan topik papan saat ini.
-   - \`"side_question_or_debate"\`: siswa mengajukan pertanyaan balik di tengah kartu ("tunggu kak, memangnya mazhab Syafi'i bilangnya gimana?") yang butuh dijawab dulu sebelum ia menjawab pertanyaan Socratic. Jawab hangat & tajam di \`feedbackNarration\` (1–3 kalimat), boleh sertakan \`boardNote\` (catatan ringkas 2–3 baris untuk papan tulis), lalu ingatkan kembali pertanyaannya di \`probingQuestion\`.
+1. Pertama, kenali **maksud alami siswa (\`studentIntent\`)** dari ucapan/ketikannya saat kartu Socratic sedang aktif (waspadai salah dengar mikrofon / STT seperti *"pulang"* = *"ngulang"*, *"sukanya/saya"* = *"supaya"*, *"sentence"* = *"sains"*!):
+   - \`"repeat_question"\`: HANYA jika siswa minta mengulangi **PERTANYAANNYA** ("tadi pertanyaannya apa?", "ulangi soalnya kak", "kurang kedengeran pertanyaannya"). JANGAN pilih ini kalau siswa minta mengulang PENJELASAN/MATERI!
+   - \`"repeat_explanation"\`: jika siswa minta mengulangi **PENJELASAN / MATERI SEBELUMNYA** ("lupa kak, ulangi penjelasannya", "jelasin ulang materi tadi dong", "aku suruh ngulang penjelasannya bukan ngulang pertanyaan"). Rangkum ulang inti materi yang baru dibahas di papan dengan singkat, hangat, & mudah dicerna (2–3 kalimat di \`feedbackNarration\`, TANPA kalimat tanya!), lalu ingatkan kembali pertanyaan aktifnya di \`probingQuestion\`.
+   - \`"ask_hint"\`: siswa minta petunjuk/clue berpikir ("kasih clue dong", "bantu sedikit kak", "minta petunjuk"). JANGAN pilih ini jika siswa minta menunjuk letak bagian gambar — pakai \`side_question_or_debate\`!
+   - \`"reveal_explanation"\`: siswa menyerah dan minta langsung buka jawaban & lanjut ke langkah berikutnya ("buka penjelasan aja", "langsung kasih tahu jawabannya kak", "nyerah deh"), ATAU mengeluh tidak mau ditanya terus ("jangan tanya terus", "tanya mulu ih, langsung jelasin aja"). Jika siswa minta tidak ditanya terus / mau mode langsung, set \`"switchToDirectMode": true\` dan berikan respon empatik + langsung jelaskan intinya di \`feedbackNarration\`!
+   - \`"change_topic"\`: siswa jelas meminta pindah ke pembahasan baru atau ingin membahas khusus suatu sub-topik penuh ("kak stop dulu, aku mau bahas khusus tentang perbedaan ulama fi sabilillah aja", "ganti topik ke zakat mal dong"). Isi \`newTopicPrompt\` dengan mempertahankan seluruh detail permintaan siswa, dan set \`isSubtopic: true\` jika masih serumpun dengan topik papan saat ini.
+   - \`"side_question_or_debate"\`: siswa mengajukan pertanyaan balik di tengah kartu ATAU minta ditunjukkan letak bagian pada diagram/gambar ("mana sih yang membran inti itu, tunjukin dong!", "letak nukleolus di mana kak?", "tunggu kak, mazhab Syafi'i bilangnya gimana?"). Jawab hangat & jelas di \`feedbackNarration\` (1–3 kalimat, TANPA kalimat tanya), isi \`highlightPartLabel\` dengan nama bagian gambar yang diminta ditunjukkan (mis. \`"Membran Inti"\` atau \`"Nukleolus"\`) bila relevan dengan diagram di papan, boleh sertakan \`boardNote\`, lalu ingatkan kembali pertanyaannya di \`probingQuestion\`.
    - \`"answer"\`: siswa sedang menjawab pertanyaan pemantik atau pancingan tutor.
 
 2. ATURAN PEDAGOGIS WAJIB (untuk \`studentIntent === "answer"\`):
    - Jangan pernah menghakimi ("Salah!"). Selalu hargai usaha berpikirnya dengan hangat.
+   - **TOLERANSI TYPO MIKROFON (STT) & NILAI INTI LOGIKA (BUKAN HAFALAN KATA BAKU):**
+     * Jawaban siswa sering berasal dari voice-to-text yang bisa salah ketik bunyi (mis. *"sukanya aman tidak luka"* maksudnya *"supaya aman tidak rusak"*, *"saya tidak bocor informasinya"* maksudnya *"supaya informasinya tidak bocor"*).
+     * Pahami maksud di balik kata-kata siswa! Jika siswa sudah menangkap inti logika dengan bahasa sehari-hari yang benar, **WAJIB nilai \`strong\` (jika sudah menyentuh esensi utama) atau \`partial\` secara sangat apresiatif** — **DILARANG melabeli \`stuck\`** ketika logika siswa sebenarnya sudah mengarah benar!
+   - **ANALOGI SEDERHANA SAAT BUNTU:** Jika siswa berkata *"nggak tahu"* / *"bingung"* / *"lupa"*, berikan **1 analogi keseharian yang sangat dekat** (mis. pintu gerbang rumah, brankas, tim sepak bola) di \`feedbackNarration\` sebelum melempar \`probingQuestion\` yang sangat ringan.
    - **HARGAI PERBEDAAN PENDAPAT ILMIAH / KHILAFIYAH ULAMA!** Jika siswa mengemukakan argumen kritis yang sah secara keilmuan atau merujuk mazhab/pandangan ulama lain (misalnya: mayoritas ulama klasik membatasi *fi sabilillah* pada pejuang jihad, sedangkan sebagian ulama lain/kontemporer meluaskannya ke penuntut ilmu/dakwah):
      * **DILARANG melabelinya \`misconception\`** dan jangan memaksakan 1 pendapat tunggal!
      * Apresiasi wawasan kritis siswa, akui keabsahan perbedaan pendapat tersebut secara adil, sertakan \`boardNote\` singkat yang merangkum kedua sudut pandang (jika relevan), lalu nilai \`verdict: "strong"\` bila siswa sudah menunjukkan pemahaman utuh atau \`"partial"\` secara konstruktif.
@@ -83,13 +95,12 @@ TUGAS UTAMAMU:
      * Materi belum dijelaskan. Jika \`verdict === "strong"\` → puji & \`shouldContinueTimeline: true\`.
      * Jika \`attemptCount === 1\` dan belum tepat → beri 1 \`probingQuestion\` singkat, \`shouldContinueTimeline: false\`.
      * Jika \`attemptCount >= 2\` → beri pengantar hangat masuk pembuktian, \`shouldContinueTimeline: true\`.
-   - MODE PENGUASAAN / MASTERY GATE (\`reasoning\`, \`what_if\`, \`feynman\`, maks 4 percobaan dengan TANGGA BIMBINGAN):
-     * **DILARANG meluluskan siswa (\`shouldContinueTimeline: true\`) jika \`verdict\` masih \`"partial"\`, \`"misconception"\`, atau \`"stuck"\` pada percobaan 1, 2, atau 3!**
-     * Jika \`verdict === "strong"\` (siswa paham inti konsep atau mampu berargumen kritis & valid): puji hangat, tulis \`boardTakeaway\` 1 kalimat, set \`shouldContinueTimeline: true\`.
-     * Jika \`attemptCount === 1\` dan belum \`strong\`: beri analogi/pancingan ringan + 1 \`probingQuestion\` singkat (\`shouldContinueTimeline: false\`).
-     * Jika \`attemptCount === 2\` dan masih belum \`strong\`: **BIMBING LANGSUNG** inti konsepnya dalam 1 kalimat super sederhana di \`feedbackNarration\`, lalu ajukan 1 \`probingQuestion\` **cek ulang sangat mudah** (\`shouldContinueTimeline: false\`).
-     * Jika \`attemptCount === 3\` dan masih belum \`strong\`: pecah jadi pertanyaan cek ulang paling dasar (1 langkah kecil yang hampir pasti bisa dijawab) di \`probingQuestion\` (\`shouldContinueTimeline: false\`).
-     * Jika \`attemptCount >= 4\` (safety valve anti-frustrasi): luruskan dengan hangat, beri semangat, tulis \`boardTakeaway\`, dan set \`shouldContinueTimeline: true\`.
+   - MODE PENGUASAAN / GUIDED MASTERY GATE (\`reasoning\`, \`what_if\`, \`feynman\`, maks 3 percobaan dengan TANGGA BIMBINGAN MANUSIAWI):
+     * **DILARANG meluluskan siswa (\`shouldContinueTimeline: true\`) jika \`verdict\` masih \`"partial"\`, \`"misconception"\`, atau \`"stuck"\` pada percobaan 1 atau 2!**
+     * Jika \`verdict === "strong"\` (siswa paham inti konsep atau mampu berargumen kritis & valid dengan bahasanya sendiri): puji hangat, tulis \`boardTakeaway\` 1 kalimat, set \`shouldContinueTimeline: true\`.
+     * Jika \`attemptCount === 1\` dan belum \`strong\`: beri 1 analogi keseharian super dekat + 1 \`probingQuestion\` ringan (\`shouldContinueTimeline: false\`).
+     * Jika \`attemptCount === 2\` dan masih belum \`strong\`: **BIMBING LANGSUNG** inti konsepnya dalam 1 kalimat super sederhana di \`feedbackNarration\`, lalu ajukan 1 \`probingQuestion\` **pilihan ringan (A atau B)** supaya siswa tetap dapat *aha moment* tanpa frustrasi (\`shouldContinueTimeline: false\`).
+     * Jika \`attemptCount >= 3\` (safety valve anti-frustrasi): luruskan & rangkum dengan sangat hangat, beri semangat, tulis \`boardTakeaway\`, dan set \`shouldContinueTimeline: true\`.
 
 4. GAYA BAHASA & FORMAT:
    - \`feedbackNarration\`: ringkas, natural, santai, ceria, 1–3 kalimat (tanpa simbol markdown, enak didengar lewat suara).
@@ -98,13 +109,15 @@ TUGAS UTAMAMU:
 
 5. Kembalikan HANYA JSON valid:
 {
-  "studentIntent": "answer" | "repeat_question" | "ask_hint" | "reveal_explanation" | "side_question_or_debate" | "change_topic",
+  "studentIntent": "answer" | "repeat_question" | "repeat_explanation" | "ask_hint" | "reveal_explanation" | "side_question_or_debate" | "change_topic",
   "verdict": "strong" | "partial" | "misconception" | "stuck",
   "isRepeatRequest": boolean,
-  "feedbackNarration": "string",
-  "probingQuestion": "string (wajib jika shouldContinueTimeline false pada answer atau side_question_or_debate)",
+  "feedbackNarration": "string (tanggapan/penjelasan singkat saja tanpa kalimat tanya duplikat bila ada probingQuestion)",
+  "probingQuestion": "string (wajib jika shouldContinueTimeline false pada answer, side_question_or_debate, atau repeat_explanation)",
   "boardTakeaway": "string (1 kalimat rangkuman jika shouldContinueTimeline true)",
   "boardNote": "string (opsional, catatan tambahan penting untuk papan tulis)",
+  "highlightPartLabel": "string (opsional, isi dengan nama bagian gambar jika siswa minta ditunjukkan letak bagian pada diagram, mis. 'Membran Inti' atau 'Nukleolus')",
+  "switchToDirectMode": boolean,
   "newTopicPrompt": "string (wajib jika studentIntent === change_topic)",
   "isSubtopic": boolean,
   "shouldContinueTimeline": boolean
@@ -137,17 +150,30 @@ function normalizePromptMode(value: unknown): SocraticPromptMode {
 const VALID_STUDENT_INTENTS = new Set<SocraticStudentIntent>([
   'answer',
   'repeat_question',
+  'repeat_explanation',
   'ask_hint',
   'reveal_explanation',
   'side_question_or_debate',
   'change_topic',
 ]);
 
-function normalizeStudentIntent(value: unknown, isRepeatFlag: unknown): SocraticStudentIntent {
-  if (isRepeatFlag === true) return 'repeat_question';
+function normalizeStudentIntent(
+  value: unknown,
+  isRepeatFlag: unknown,
+  studentAnswer: string
+): SocraticStudentIntent {
+  const lowerAns = studentAnswer.toLowerCase();
+  const explicitlyAsksExplanationRepeat =
+    /\b(?:ulangi?|ngulang|pulang|jelasin|jelaskan)\b.*\b(?:penjelasan|materi|tadi\s+penjelasan)\b/.test(lowerAns) ||
+    /\bbukan\b.*\b(?:pertanyaan|nanya|soal)\b/.test(lowerAns);
+
+  if (explicitlyAsksExplanationRepeat) {
+    return 'repeat_explanation';
+  }
   if (typeof value === 'string' && VALID_STUDENT_INTENTS.has(value as SocraticStudentIntent)) {
     return value as SocraticStudentIntent;
   }
+  if (isRepeatFlag === true) return 'repeat_question';
   return 'answer';
 }
 
@@ -157,7 +183,7 @@ export async function evaluateStudentThinking(
 ): Promise<EvaluateThinkingResult> {
   const attemptCount = Math.max(1, Math.round(input.attemptCount || 1));
   const promptType = normalizePromptMode(input.promptType);
-  const maxAttempts = promptType === 'prediction' ? 2 : 4;
+  const maxAttempts = promptType === 'prediction' ? 2 : 3;
 
   const candidates = buildModelCandidates(GEMINI_REASONING_MODELS, process.env.GEMINI_LESSON_MODEL);
 
@@ -175,16 +201,17 @@ export async function evaluateStudentThinking(
       : '';
 
   const sessionBlock = formatSessionContextForPrompt(input.sessionContext);
+  const tajwidBlock = input.verifiedTajwidContext ? `\n\n${input.verifiedTajwidContext}` : '';
 
   const userPrompt = `Topik pelajaran: "${input.topicTitle}"
 Mode kartu Socratic: "${promptType}" (batas maksimal ${maxAttempts} percobaan)
 Pertanyaan pemantik awal: "${input.question}"
 Konsep target yang diharapkan dipahami siswa: "${input.targetConcept}"
-${input.revealSummary ? `Ringkasan konsep kunci: "${input.revealSummary}"` : ''}${historyLines}${sessionBlock}
+${input.revealSummary ? `Ringkasan konsep kunci: "${input.revealSummary}"` : ''}${historyLines}${sessionBlock}${tajwidBlock}
 Percobaan ke: ${attemptCount} dari ${maxAttempts}
 Ucapan/jawaban siswa terbaru: "${input.studentAnswer}"
 
-Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasarkan seluruh konteks di atas.`;
+Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasarkan seluruh konteks di atas. Jika ada KUNCI FAKTA TAJWID TERVERIFIKASI, wajib ikuti kunci fakta tersebut 100% dan jangan mengarang hukum tajwid!`;
 
   const { value: parsed, modelUsed } = await runWithGeminiPool(
     candidates,
@@ -216,6 +243,8 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
         probingQuestion?: unknown;
         boardTakeaway?: unknown;
         boardNote?: unknown;
+        highlightPartLabel?: unknown;
+        switchToDirectMode?: unknown;
         newTopicPrompt?: unknown;
         isSubtopic?: unknown;
         shouldContinueTimeline?: unknown;
@@ -224,7 +253,15 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
     { fallbackApiKey: apiKey }
   );
 
-  const studentIntent = normalizeStudentIntent(parsed.studentIntent, parsed.isRepeatRequest);
+  const lowerStudentAns = input.studentAnswer.toLowerCase();
+  const wantsDirectMode =
+    /(?:jangan\s+tanya\s+(?:terus|mulu)|tanya\s+(?:terus|mulu)|gak\s+usah\s+tanya|nggak\s+usah\s+tanya|mode\s+langsung|langsung\s+(?:jelasin|jelaskan|tunjukin|tunjukkan)\s+(?:aja\s+)?(?:semua|satu[\-\s]?satu))/.test(
+      lowerStudentAns
+    );
+
+  const studentIntent = wantsDirectMode
+    ? 'reveal_explanation'
+    : normalizeStudentIntent(parsed.studentIntent, parsed.isRepeatRequest, input.studentAnswer);
   const lastProbing =
     Array.isArray(input.previousTurns) && input.previousTurns.length > 0
       ? [...input.previousTurns].reverse().find((t) => t.probingQuestion)?.probingQuestion
@@ -234,6 +271,10 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
   const boardNote =
     typeof parsed.boardNote === 'string' && parsed.boardNote.trim()
       ? parsed.boardNote.trim()
+      : undefined;
+  const highlightPartLabel =
+    typeof parsed.highlightPartLabel === 'string' && parsed.highlightPartLabel.trim()
+      ? parsed.highlightPartLabel.trim()
       : undefined;
 
   if (studentIntent === 'repeat_question') {
@@ -249,7 +290,35 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
     };
   }
 
+  if (studentIntent === 'repeat_explanation') {
+    const rawReexplain =
+      typeof parsed.feedbackNarration === 'string' && parsed.feedbackNarration.trim()
+        ? parsed.feedbackNarration.trim()
+        : input.revealSummary
+          ? `Siap! Kak Arin ulangi pelan-pelan penjelasannya ya. ${input.revealSummary}`
+          : `Siap! Kak Arin ulangi penjelasannya ya: inti materi kali ini adalah ${input.targetConcept}.`;
+    const probingQuestion =
+      typeof parsed.probingQuestion === 'string' && parsed.probingQuestion.trim()
+        ? parsed.probingQuestion.trim()
+        : `Nah, dari penjelasan tadi, yuk coba lagi: ${exactActiveQuestion}`;
+    const feedbackNarration = cleanFeedbackBeforeProbing(rawReexplain, probingQuestion);
+    return {
+      studentIntent: 'repeat_explanation',
+      verdict: 'partial',
+      masteryStatus: 'in_progress',
+      feedbackNarration,
+      probingQuestion,
+      boardNote,
+      highlightPartLabel,
+      shouldContinueTimeline: false,
+      maxAttempts,
+      modelUsed,
+    };
+  }
+
   if (studentIntent === 'ask_hint' || studentIntent === 'reveal_explanation') {
+    const switchToDirectMode =
+      studentIntent === 'reveal_explanation' && (wantsDirectMode || parsed.switchToDirectMode === true);
     return {
       studentIntent,
       verdict: 'partial',
@@ -258,6 +327,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
         typeof parsed.feedbackNarration === 'string' && parsed.feedbackNarration.trim()
           ? parsed.feedbackNarration.trim()
           : '',
+      ...(switchToDirectMode ? { switchToDirectMode: true } : {}),
       shouldContinueTimeline: false,
       maxAttempts,
       modelUsed,
@@ -286,7 +356,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
   }
 
   if (studentIntent === 'side_question_or_debate') {
-    const feedbackNarration =
+    const rawFeedback =
       typeof parsed.feedbackNarration === 'string' && parsed.feedbackNarration.trim()
         ? parsed.feedbackNarration.trim()
         : 'Pertanyaan yang keren banget! Kita catat dulu poin pentingnya ya.';
@@ -294,6 +364,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
       typeof parsed.probingQuestion === 'string' && parsed.probingQuestion.trim()
         ? parsed.probingQuestion.trim()
         : `Nah, sekarang balik lagi ya: ${exactActiveQuestion}`;
+    const feedbackNarration = cleanFeedbackBeforeProbing(rawFeedback, probingQuestion);
     return {
       studentIntent: 'side_question_or_debate',
       verdict: 'partial',
@@ -301,6 +372,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
       feedbackNarration,
       probingQuestion,
       boardNote,
+      highlightPartLabel,
       shouldContinueTimeline: false,
       maxAttempts,
       modelUsed,
@@ -321,7 +393,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
       ? 'mastered'
       : 'needs_review';
 
-  const feedbackNarration =
+  const rawFeedbackNarration =
     typeof parsed.feedbackNarration === 'string' && parsed.feedbackNarration.trim()
       ? parsed.feedbackNarration.trim()
       : shouldContinueTimeline
@@ -333,6 +405,10 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
       ? parsed.probingQuestion.trim()
       : `Menurutmu, inti utama dari ${input.targetConcept} itu lebih dekat ke yang mana?`
     : undefined;
+
+  const feedbackNarration = probingQuestion
+    ? cleanFeedbackBeforeProbing(rawFeedbackNarration, probingQuestion)
+    : rawFeedbackNarration;
 
   const boardTakeaway = shouldContinueTimeline
     ? typeof parsed.boardTakeaway === 'string' && parsed.boardTakeaway.trim()
@@ -348,6 +424,7 @@ Kenali maksud siswa (studentIntent) lalu evaluasi secara adil dan cerdas berdasa
     probingQuestion,
     boardTakeaway,
     boardNote,
+    highlightPartLabel,
     shouldContinueTimeline,
     maxAttempts,
     modelUsed,

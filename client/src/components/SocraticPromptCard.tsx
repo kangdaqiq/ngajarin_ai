@@ -150,7 +150,7 @@ export function SocraticPromptCard({
               </div>
               {turn.probingQuestion ? (
                 <div className={`solvely-turn-tutor verdict-${turn.verdict}`}>
-                  <span className="solvely-turn-label">Pancingan Tutor</span>
+                  <span className="solvely-turn-label">Pancingan Kak Arin</span>
                   <p className="solvely-probing-q">{turn.probingQuestion}</p>
                 </div>
               ) : turn.verdict === 'strong' ? (
