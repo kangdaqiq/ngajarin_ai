@@ -65,7 +65,7 @@ export function LiveTutorDock({
               </span>
               <span className={`live-style-pill is-${teachingStyle}`}>
                 {teachingStyle === 'socratic' ? <Brain size={11} /> : <Zap size={11} />}
-                <span>{teachingStyle === 'socratic' ? 'Guided Socratic' : 'Mode Langsung'}</span>
+                <span>{teachingStyle === 'socratic' ? 'Guided Socratic' : 'Mode Normal'}</span>
               </span>
               <span className="live-pill-sub">Kak Arin • Tutor</span>
             </div>
@@ -81,7 +81,7 @@ export function LiveTutorDock({
             onClick={onStartLive}
           >
             <PhoneCall size={16} />
-            <span>Mulai Sesi Live</span>
+            <span>{hasBoardItems ? 'Lanjutkan Sesi Live' : 'Mulai Sesi Live'}</span>
           </button>
         </div>
       </section>
@@ -115,7 +115,7 @@ export function LiveTutorDock({
           <span className="live-status-label">LIVE</span>
           <span className={`live-style-pill is-${teachingStyle}`}>
             {teachingStyle === 'socratic' ? <Brain size={10} /> : <Zap size={10} />}
-            <span>{teachingStyle === 'socratic' ? 'Socratic' : 'Langsung'}</span>
+            <span>{teachingStyle === 'socratic' ? 'Socratic' : 'Normal'}</span>
           </span>
           <span className="live-status-text">{statusText}</span>
         </div>

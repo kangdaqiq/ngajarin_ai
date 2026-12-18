@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { setLiveAudioLevelProvider } from '../utils/audioAnalyser';
 import { AudioStreamer } from '../utils/audioStreamer';
 import {
+  patchStudentSession,
+  type ChatSessionDetail,
+  type ClientModuleContextSummary,
+  type LmsLaunchMode,
+} from '../utils/sessionApi';
+import {
   findMatchingLineIndices,
   isContiguousIndexRange,
 } from '../utils/textHighlightMatcher';
@@ -20,6 +26,8 @@ import type {
   QuranTajwidHighlight,
   SocraticCardCanvasItem,
   SocraticPromptType,
+  StudentBoardSelection,
+  StudentPointAction,
   TableCanvasItem,
   TeachingStyle,
   ThinkingVerdict,
@@ -55,6 +63,12 @@ type LiveBoardActionPayload =
       highlightNote?: string;
       tajwidHighlights?: QuranTajwidHighlight[];
       mufrodat?: QuranMufrodatItem[];
+      autoRecite?: boolean;
+    }
+  | {
+      kind: 'play_quran_audio';
+      cardId?: string;
+      ayahNumber?: number;
     }
   | {
       kind: 'draw_table';
@@ -113,6 +127,32 @@ type LiveBoardActionPayload =
   | {
       kind: 'clear_board';
       reason?: string;
+    }
+  | {
+      kind: 'module_lesson_completed';
+      moduleId: string;
+      moduleSlug: string;
+      lessonId: number;
+      lessonTitle: string;
+      masterySummary: string;
+      progressPercent?: number;
+      completedLessonIds?: number[];
+      nextLessonId?: number | null;
+      nextLessonTitle?: string;
+    }
+  | {
+      kind: 'module_lesson_switched';
+      moduleId: string;
+      moduleSlug: string;
+      lessonId: number;
+      lessonTitle: string;
+      orderIndex: number;
+      moduleContext: ClientModuleContextSummary;
+    }
+  | {
+      kind: 'student_struggle_logged';
+      lessonId: number;
+      topic: string;
     };
 
 type ServerWsMessage =
@@ -120,6 +160,7 @@ type ServerWsMessage =
   | { type: 'audio'; data: string; mimeType?: string }
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string; finished?: boolean }
   | { type: 'board_action'; action: LiveBoardActionPayload }
+  | { type: 'session_synced'; sessionId: string; title: string }
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
   | { type: 'session_closed'; reason?: string }
@@ -128,14 +169,27 @@ type ServerWsMessage =
 const DEFAULT_CAMERA: CameraFocus = { x: 420, y: 260, zoom: 1 };
 const LIVE_IDLE_TIMEOUT_MS = 3 * 60 * 1000; // 3 menit tanpa aktivitas -> putus otomatis
 
+function isPrivateDevHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h.endsWith('.local') ||
+    /^192\.168\.\d+\.\d+$/.test(h) ||
+    /^10\.\d+\.\d+\.\d+$/.test(h) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(h)
+  );
+}
+
 function resolveLiveWsUrl(): string {
   const explicitWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
-  const isLocal =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
 
-  if (explicitWs && isLocal) {
-    const clean = explicitWs.replace(/\/$/, '');
+  if (explicitWs && isPrivateDevHost(host)) {
+    let clean = explicitWs.replace(/\/$/, '');
+    if (host !== 'localhost' && host !== '127.0.0.1') {
+      clean = clean.replace(/^(wss?:\/\/)(localhost|127\.0\.0\.1)(?=[:/]|$)/i, `$1${host}`);
+    }
     return clean.endsWith('/ws') ? clean : `${clean}/ws`;
   }
   if (typeof window !== 'undefined') {
@@ -391,8 +445,29 @@ function styleToHandwritingProps(style: 'title' | 'note' | 'key_point' | 'exampl
   }
 }
 
+export interface ModuleLessonCompletedEvent {
+  moduleId: string;
+  moduleSlug: string;
+  lessonId: number;
+  lessonTitle: string;
+  masterySummary: string;
+  progressPercent?: number;
+  completedLessonIds?: number[];
+  nextLessonId?: number | null;
+  nextLessonTitle?: string;
+}
+
 export interface UseLiveWhiteboardTutorOptions {
   teachingStyle: TeachingStyle;
+  sessionToken: string | null;
+  activeSessionId: string | null;
+  moduleSlug?: string | null;
+  lessonId?: number | string | null;
+  launchMode?: LmsLaunchMode;
+  onEnsureSession: (initialPrompt?: string) => Promise<string | null>;
+  onSessionSynced?: (sessionId: string, title: string) => void;
+  onModuleLessonCompleted?: (event: ModuleLessonCompletedEvent) => void;
+  onModuleLessonSwitched?: (context: ClientModuleContextSummary) => void;
 }
 
 export interface LiveWhiteboardTutorState {
@@ -409,6 +484,7 @@ export interface LiveWhiteboardTutorState {
   items: CanvasBoardItem[];
   activeSocraticCard: SocraticCardCanvasItem | null;
   highlightBox: ActiveHighlightBox | null;
+  studentSelection: StudentBoardSelection | null;
   cameraFocus: CameraFocus;
   isFollowingTutor: boolean;
   activeQuranRecitingKey: string | null;
@@ -416,7 +492,10 @@ export interface LiveWhiteboardTutorState {
   micNotice: string | null;
   startLiveSession: (initialPrompt?: string) => Promise<void>;
   stopLiveSession: () => void;
+  restoreSessionSnapshot: (detail: ChatSessionDetail | null) => void;
   sendTextMessage: (text: string) => void;
+  selectBoardTarget: (selection: StudentBoardSelection | null) => void;
+  askAboutBoardSelection: (selection: StudentBoardSelection, action: StudentPointAction) => void;
   submitSocraticAnswer: (cardId: string, answer: string) => void;
   revealSocraticHint: (cardId: string) => void;
   revealSocraticAndContinue: (cardId: string) => void;
@@ -436,7 +515,18 @@ export interface LiveWhiteboardTutorState {
 export function useLiveWhiteboardTutor(
   options: UseLiveWhiteboardTutorOptions
 ): LiveWhiteboardTutorState {
-  const { teachingStyle } = options;
+  const {
+    teachingStyle,
+    sessionToken,
+    activeSessionId,
+    moduleSlug,
+    lessonId,
+    launchMode,
+    onEnsureSession,
+    onSessionSynced,
+    onModuleLessonCompleted,
+    onModuleLessonSwitched,
+  } = options;
   const [status, setStatus] = useState<LiveTutorStatus>('idle');
   const [isMicActive, setIsMicActive] = useState(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
@@ -447,6 +537,7 @@ export function useLiveWhiteboardTutor(
   const [userSubtitle, setUserSubtitle] = useState('');
   const [items, setItems] = useState<CanvasBoardItem[]>([]);
   const [highlightBox, setHighlightBox] = useState<ActiveHighlightBox | null>(null);
+  const [studentSelection, setStudentSelection] = useState<StudentBoardSelection | null>(null);
   const [cameraFocus, setCameraFocus] = useState<CameraFocus>(DEFAULT_CAMERA);
   const [isFollowingTutor, setIsFollowingTutor] = useState(true);
   const [activeQuranRecitingKey, setActiveQuranRecitingKey] = useState<string | null>(null);
@@ -458,6 +549,17 @@ export function useLiveWhiteboardTutor(
   const itemsRef = useRef<CanvasBoardItem[]>([]);
   const teachingStyleRef = useRef<TeachingStyle>(teachingStyle);
   const lastSentStyleRef = useRef<TeachingStyle>(teachingStyle);
+  const sessionTokenRef = useRef<string | null>(sessionToken);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  const moduleSlugRef = useRef<string | null>(moduleSlug ?? null);
+  const lessonIdRef = useRef<number | string | null>(lessonId ?? null);
+  const launchModeRef = useRef<LmsLaunchMode>(launchMode ?? 'free_tutor');
+  const onEnsureSessionRef = useRef(onEnsureSession);
+  const onSessionSyncedRef = useRef(onSessionSynced);
+  const onModuleLessonCompletedRef = useRef(onModuleLessonCompleted);
+  const onModuleLessonSwitchedRef = useRef(onModuleLessonSwitched);
+  const saveDebounceRef = useRef<number | null>(null);
+  const isRestoringSnapshotRef = useRef(false);
   const layoutRef = useRef({ leftY: 64, rightY: 118 });
   const pendingInitialPromptRef = useRef<string | null>(null);
   const isFollowingRef = useRef(true);
@@ -469,6 +571,17 @@ export function useLiveWhiteboardTutor(
   const quranAudioRef = useRef<HTMLAudioElement | null>(null);
   const quranQueueRef = useRef<Array<{ cardId: string; ayahNumber: number; url: string }>>([]);
   const autoMutedForQuranRef = useRef(false);
+  const pendingAutoReciteRef = useRef<{
+    cardId?: string;
+    ayahNumber?: number;
+    notifyAfter: boolean;
+  } | null>(null);
+  const activeAutoReciteMetaRef = useRef<{
+    cardId: string;
+    surahLabel: string;
+    notifyAfter: boolean;
+  } | null>(null);
+  const autoReciteTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const lastActivityAtRef = useRef<number>(Date.now());
   const isAiSpeakingRef = useRef(false);
@@ -480,6 +593,76 @@ export function useLiveWhiteboardTutor(
 
   useEffect(() => {
     itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    sessionTokenRef.current = sessionToken;
+  }, [sessionToken]);
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    onEnsureSessionRef.current = onEnsureSession;
+  }, [onEnsureSession]);
+
+  useEffect(() => {
+    onSessionSyncedRef.current = onSessionSynced;
+  }, [onSessionSynced]);
+
+  useEffect(() => {
+    moduleSlugRef.current = moduleSlug ?? null;
+  }, [moduleSlug]);
+
+  useEffect(() => {
+    lessonIdRef.current = lessonId ?? null;
+  }, [lessonId]);
+
+  useEffect(() => {
+    launchModeRef.current = launchMode ?? 'free_tutor';
+  }, [launchMode]);
+
+  useEffect(() => {
+    onModuleLessonCompletedRef.current = onModuleLessonCompleted;
+  }, [onModuleLessonCompleted]);
+
+  useEffect(() => {
+    onModuleLessonSwitchedRef.current = onModuleLessonSwitched;
+  }, [onModuleLessonSwitched]);
+
+  // Auto-save board state snapshot (debounced 800ms) whenever board items change on an active session
+  useEffect(() => {
+    if (isRestoringSnapshotRef.current) {
+      isRestoringSnapshotRef.current = false;
+      return;
+    }
+    const token = sessionTokenRef.current;
+    const sid = activeSessionIdRef.current;
+    if (!token || !sid) return;
+
+    if (saveDebounceRef.current) {
+      window.clearTimeout(saveDebounceRef.current);
+    }
+    saveDebounceRef.current = window.setTimeout(() => {
+      void patchStudentSession(token, sid, {
+        boardItems: itemsRef.current,
+        teachingStyle: teachingStyleRef.current,
+        layoutState: {
+          leftY: layoutRef.current.leftY,
+          rightY: layoutRef.current.rightY,
+          lastFocusedItemId: lastFocusedItemIdRef.current,
+        },
+      }).catch((err) => {
+        console.warn('[SessionSync] Failed to persist board snapshot:', err);
+      });
+    }, 800);
+
+    return () => {
+      if (saveDebounceRef.current) {
+        window.clearTimeout(saveDebounceRef.current);
+      }
+    };
   }, [items]);
 
   useEffect(() => {
@@ -521,7 +704,7 @@ export function useLiveWhiteboardTutor(
   const updateCameraIfFollowing = useCallback((focus: CameraFocus) => {
     lastFocusRef.current = focus;
     if (isFollowingRef.current) {
-      setCameraFocus(focus);
+      setCameraFocus({ ...focus });
     }
   }, []);
 
@@ -619,6 +802,12 @@ export function useLiveWhiteboardTutor(
 
   const stopQuranAudio = useCallback(() => {
     quranQueueRef.current = [];
+    activeAutoReciteMetaRef.current = null;
+    pendingAutoReciteRef.current = null;
+    if (autoReciteTimerRef.current) {
+      window.clearTimeout(autoReciteTimerRef.current);
+      autoReciteTimerRef.current = null;
+    }
     if (quranAudioRef.current) {
       quranAudioRef.current.onended = null;
       quranAudioRef.current.onerror = null;
@@ -638,7 +827,21 @@ export function useLiveWhiteboardTutor(
   const playNextQuranInQueue = useCallback(() => {
     const next = quranQueueRef.current.shift();
     if (!next) {
+      const completedMeta = activeAutoReciteMetaRef.current;
       stopQuranAudio();
+      if (completedMeta?.notifyAfter) {
+        const socket = wsRef.current;
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          markLiveActivity();
+          isAiTurnDoneRef.current = true;
+          socket.send(
+            JSON.stringify({
+              type: 'text',
+              text: `[MURATTAL_SELESAI] Lantunan audio Qari untuk ${completedMeta.surahLabel} (id="${completedMeta.cardId}") baru saja selesai didengarkan siswa. Sekarang lanjutkan penjelasan makna, mufrodat, atau tajwidnya secara hangat!`,
+            })
+          );
+        }
+      }
       return;
     }
 
@@ -659,6 +862,12 @@ export function useLiveWhiteboardTutor(
     quranAudioRef.current = audio;
     setActiveQuranRecitingKey(`${next.cardId}:${next.ayahNumber}`);
 
+    // Gently focus the Quran card while reciting if Follow Tutor is on
+    const recitingCard = itemsRef.current.find((i) => i.id === next.cardId);
+    if (recitingCard && isFollowingRef.current) {
+      updateCameraIfFollowing(computeItemFocusPoint(recitingCard, false));
+    }
+
     audio.onended = () => {
       playNextQuranInQueue();
     };
@@ -668,45 +877,70 @@ export function useLiveWhiteboardTutor(
     void audio.play().catch(() => {
       playNextQuranInQueue();
     });
-  }, [stopQuranAudio]);
+  }, [computeItemFocusPoint, markLiveActivity, stopQuranAudio, updateCameraIfFollowing]);
 
-  const playQuranAyah = useCallback(
-    (cardId: string, ayahNumber: number) => {
-      const card = itemsRef.current.find(
-        (it): it is QuranAyahCanvasItem => it.kind === 'quran_ayah' && it.id === cardId
-      );
+  const startQuranPlayback = useCallback(
+    (cardId: string | undefined, ayahNumber: number | undefined, notifyAfter: boolean) => {
+      const card =
+        (cardId
+          ? itemsRef.current.find(
+              (it): it is QuranAyahCanvasItem => it.kind === 'quran_ayah' && it.id === cardId
+            )
+          : undefined) ??
+        [...itemsRef.current]
+          .reverse()
+          .find((it): it is QuranAyahCanvasItem => it.kind === 'quran_ayah' && it.status === 'ready');
       if (!card) return;
-      const entry = card.ayahs.find((a) => a.number === ayahNumber);
-      if (!entry) return;
-      const url = entry.audioByQari[card.qariId] || entry.audioUrl;
-      if (!url) return;
 
-      quranQueueRef.current = [{ cardId, ayahNumber, url }];
-      playNextQuranInQueue();
-    },
-    [playNextQuranInQueue]
-  );
-
-  const playQuranAll = useCallback(
-    (cardId: string) => {
-      const card = itemsRef.current.find(
-        (it): it is QuranAyahCanvasItem => it.kind === 'quran_ayah' && it.id === cardId
-      );
-      if (!card) return;
-      const queue = card.ayahs
+      const entries =
+        ayahNumber !== undefined
+          ? card.ayahs.filter((a) => a.number === ayahNumber)
+          : card.ayahs;
+      const queue = entries
         .map((a) => ({
-          cardId,
+          cardId: card.id,
           ayahNumber: a.number,
           url: a.audioByQari[card.qariId] || a.audioUrl,
         }))
         .filter((e) => Boolean(e.url));
       if (queue.length === 0) return;
 
+      const surahLabel = `QS. ${card.surahNameLatin || card.surahNumber} ayat ${
+        ayahNumber ?? `${card.startAyah}${card.endAyah > card.startAyah ? `–${card.endAyah}` : ''}`
+      }`;
+      activeAutoReciteMetaRef.current = { cardId: card.id, surahLabel, notifyAfter };
       quranQueueRef.current = queue;
       playNextQuranInQueue();
     },
     [playNextQuranInQueue]
   );
+
+  const playQuranAyah = useCallback(
+    (cardId: string, ayahNumber: number) => {
+      startQuranPlayback(cardId, ayahNumber, false);
+    },
+    [startQuranPlayback]
+  );
+
+  const playQuranAll = useCallback(
+    (cardId: string) => {
+      startQuranPlayback(cardId, undefined, false);
+    },
+    [startQuranPlayback]
+  );
+
+  const triggerPendingAutoReciteIfReady = useCallback(() => {
+    const pending = pendingAutoReciteRef.current;
+    if (!pending) return;
+    if (!isAiTurnDoneRef.current || isAiSpeakingRef.current) return;
+
+    pendingAutoReciteRef.current = null;
+    if (autoReciteTimerRef.current) {
+      window.clearTimeout(autoReciteTimerRef.current);
+      autoReciteTimerRef.current = null;
+    }
+    startQuranPlayback(pending.cardId, pending.ayahNumber, pending.notifyAfter);
+  }, [startQuranPlayback]);
 
   const changeQuranQari = useCallback((cardId: string, qariId: string) => {
     setItems((prev) =>
@@ -718,11 +952,42 @@ export function useLiveWhiteboardTutor(
 
   const applyBoardAction = useCallback(
     (action: LiveBoardActionPayload) => {
+      if (action.kind === 'module_lesson_completed') {
+        onModuleLessonCompletedRef.current?.({
+          moduleId: action.moduleId,
+          moduleSlug: action.moduleSlug,
+          lessonId: action.lessonId,
+          lessonTitle: action.lessonTitle,
+          masterySummary: action.masterySummary,
+          progressPercent: action.progressPercent,
+          completedLessonIds: action.completedLessonIds,
+          nextLessonId: action.nextLessonId,
+          nextLessonTitle: action.nextLessonTitle,
+        });
+        return;
+      }
+
+      if (action.kind === 'module_lesson_switched') {
+        onModuleLessonSwitchedRef.current?.(action.moduleContext);
+        return;
+      }
+
+      if (action.kind === 'student_struggle_logged') {
+        return;
+      }
+
+      // Auto-enable Follow Tutor whenever Kak Arin writes or updates content on the board
+      if (!isFollowingRef.current) {
+        isFollowingRef.current = true;
+        setIsFollowingTutor(true);
+      }
+
       if (action.kind === 'clear_board') {
         stopQuranAudio();
         setItems([]);
         itemsRef.current = [];
         setHighlightBox(null);
+        setStudentSelection(null);
         layoutRef.current = { leftY: 64, rightY: 118 };
         updateCameraIfFollowing(DEFAULT_CAMERA);
         return;
@@ -883,6 +1148,21 @@ export function useLiveWhiteboardTutor(
           y: y + Math.min(200, estH / 2),
           zoom: 0.96,
         });
+        if (action.autoRecite !== false) {
+          pendingAutoReciteRef.current = {
+            cardId: newItem.id,
+            notifyAfter: true,
+          };
+        }
+        return;
+      }
+
+      if (action.kind === 'play_quran_audio') {
+        pendingAutoReciteRef.current = {
+          cardId: action.cardId,
+          ayahNumber: action.ayahNumber,
+          notifyAfter: true,
+        };
         return;
       }
 
@@ -1126,6 +1406,7 @@ export function useLiveWhiteboardTutor(
             width: box.w + 20,
             height: box.h + 16,
             label: action.label,
+            matchText: action.matchText,
             targetItemId: target.id,
           };
         }
@@ -1190,6 +1471,52 @@ export function useLiveWhiteboardTutor(
     setMicNotice(null);
   }, [cleanupSessionResources]);
 
+  const restoreSessionSnapshot = useCallback(
+    (detail: ChatSessionDetail | null) => {
+      cleanupSessionResources();
+      setStatus('idle');
+      setError(null);
+      setMicNotice(null);
+      setUserSubtitle('');
+      setAiSubtitle('');
+      aiSubtitleRef.current = '';
+      setHighlightBox(null);
+      setStudentSelection(null);
+
+      if (!detail) {
+        isRestoringSnapshotRef.current = true;
+        itemsRef.current = [];
+        setItems([]);
+        layoutRef.current = { leftY: 64, rightY: 118 };
+        lastFocusedItemIdRef.current = null;
+        setIsFollowingTutor(true);
+        setCameraFocus({ ...DEFAULT_CAMERA });
+        return;
+      }
+
+      isRestoringSnapshotRef.current = true;
+      const restoredItems = Array.isArray(detail.boardItems) ? detail.boardItems : [];
+      itemsRef.current = restoredItems;
+      setItems(restoredItems);
+      layoutRef.current = {
+        leftY: detail.layoutState?.leftY ?? 64,
+        rightY: detail.layoutState?.rightY ?? 118,
+      };
+      const focusId =
+        detail.layoutState?.lastFocusedItemId ??
+        restoredItems[restoredItems.length - 1]?.id ??
+        null;
+      lastFocusedItemIdRef.current = focusId;
+      setIsFollowingTutor(true);
+      if (focusId) {
+        scheduleColumnReflow(focusId, false);
+      } else {
+        setCameraFocus({ ...DEFAULT_CAMERA });
+      }
+    },
+    [cleanupSessionResources, scheduleColumnReflow]
+  );
+
   const startLiveSession = useCallback(
     async (initialPrompt?: string) => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1209,6 +1536,19 @@ export function useLiveWhiteboardTutor(
       setUserSubtitle(initialPrompt?.trim() || '');
       pendingInitialPromptRef.current = initialPrompt?.trim() || null;
 
+      // Ensure a persistent student chat session exists in SQLite before opening WebSocket
+      let resolvedSessionId = activeSessionIdRef.current;
+      if (!resolvedSessionId && sessionTokenRef.current) {
+        try {
+          resolvedSessionId = await onEnsureSessionRef.current(initialPrompt);
+          if (resolvedSessionId) {
+            activeSessionIdRef.current = resolvedSessionId;
+          }
+        } catch (err) {
+          console.warn('[SessionSync] Failed to pre-create session:', err);
+        }
+      }
+
       const streamer = new AudioStreamer({
         onAudioChunk: (base64Pcm16k, level) => {
           setMicLevel(level);
@@ -1227,11 +1567,17 @@ export function useLiveWhiteboardTutor(
           }
         },
         onPlaybackStateChange: (playing) => {
+          isAiSpeakingRef.current = playing;
           setIsAiSpeaking(playing);
           setStatus((prev) => {
             if (prev === 'idle' || prev === 'error' || prev === 'connecting') return prev;
             return playing ? 'speaking' : 'listening';
           });
+          if (!playing && pendingAutoReciteRef.current) {
+            window.setTimeout(() => {
+              triggerPendingAutoReciteIfReady();
+            }, 180);
+          }
         },
         onError: (err) => {
           console.warn('[LiveTutor] AudioStreamer error:', err.message);
@@ -1259,6 +1605,14 @@ export function useLiveWhiteboardTutor(
             config: {
               preset: 'ngajarin_live',
               teachingStyle: teachingStyleRef.current,
+              sessionToken: sessionTokenRef.current ?? undefined,
+              sessionId: resolvedSessionId ?? activeSessionIdRef.current ?? undefined,
+              moduleSlug: moduleSlugRef.current ?? undefined,
+              lessonId:
+                lessonIdRef.current !== null && lessonIdRef.current !== undefined
+                  ? String(lessonIdRef.current)
+                  : undefined,
+              launchMode: launchModeRef.current,
             },
           })
         );
@@ -1348,6 +1702,11 @@ export function useLiveWhiteboardTutor(
           return;
         }
 
+        if (msg.type === 'session_synced') {
+          onSessionSyncedRef.current?.(msg.sessionId, msg.title);
+          return;
+        }
+
         if (msg.type === 'turn_complete') {
           isAiTurnDoneRef.current = true;
           // Clear any lingering evaluating spinner on active socratic card
@@ -1358,6 +1717,14 @@ export function useLiveWhiteboardTutor(
                 )
               : prev
           );
+          if (pendingAutoReciteRef.current) {
+            if (autoReciteTimerRef.current) {
+              window.clearTimeout(autoReciteTimerRef.current);
+            }
+            autoReciteTimerRef.current = window.setTimeout(() => {
+              triggerPendingAutoReciteIfReady();
+            }, 350);
+          }
           return;
         }
 
@@ -1422,6 +1789,61 @@ export function useLiveWhiteboardTutor(
       socket.send(JSON.stringify({ type: 'text', text: cleaned }));
     },
     [startLiveSession, stopQuranAudio]
+  );
+
+  const selectBoardTarget = useCallback(
+    (selection: StudentBoardSelection | null) => {
+      markLiveActivity();
+      setStudentSelection(selection);
+    },
+    [markLiveActivity]
+  );
+
+  const askAboutBoardSelection = useCallback(
+    (selection: StudentBoardSelection, action: StudentPointAction) => {
+      markLiveActivity();
+      stopQuranAudio();
+      setStudentSelection(null);
+
+      // Show a crisp teal student-pointer highlight right on the pointed line/row/ayah/card
+      const pointerHighlight: ActiveHighlightBox = {
+        id: `student-ptr-${Date.now()}`,
+        targetX: selection.rect.x,
+        targetY: selection.rect.y,
+        width: selection.rect.width,
+        height: selection.rect.height,
+        label: 'Ditunjuk olehmu',
+        targetItemId: selection.itemId,
+        variant: 'student',
+      };
+      setHighlightBox(pointerHighlight);
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightBox((cur) => (cur?.id === pointerHighlight.id ? null : cur));
+      }, 11000);
+
+      const directive =
+        action === 'explain'
+          ? `[SISWA_MENUNJUK_PAPAN mode="explain"] Siswa baru saja mengetuk bagian papan ini untuk dijelaskan: ${selection.detailText}. Jelaskan bagian tersebut secara jelas dan mudah dipahami!`
+          : action === 'repeat'
+            ? `[SISWA_MENUNJUK_PAPAN mode="repeat"] Siswa meminta kamu mengulangi penjelasan bagian papan ini dengan bahasa yang lebih sederhana: ${selection.detailText}.`
+            : `[SISWA_MENUNJUK_PAPAN mode="point"] Siswa baru saja menunjuk bagian papan ini untuk ditanyakan lewat suara: ${selection.detailText}. Konfirmasi singkat bahwa kamu melihat bagian itu lalu dengarkan pertanyaan siswa.`;
+
+      const socket = wsRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        void startLiveSession(directive);
+        return;
+      }
+
+      streamerRef.current?.stopPlayback();
+      aiSubtitleRef.current = '';
+      setAiSubtitle('');
+      isAiTurnDoneRef.current = true;
+      socket.send(JSON.stringify({ type: 'text', text: directive }));
+    },
+    [markLiveActivity, startLiveSession, stopQuranAudio]
   );
 
   const submitSocraticAnswer = useCallback(
@@ -1569,6 +1991,7 @@ export function useLiveWhiteboardTutor(
     setItems([]);
     itemsRef.current = [];
     setHighlightBox(null);
+    setStudentSelection(null);
     layoutRef.current = { leftY: 64, rightY: 118 };
     setIsFollowingTutor(true);
     setCameraFocus({ ...DEFAULT_CAMERA });
@@ -1692,6 +2115,7 @@ export function useLiveWhiteboardTutor(
     items,
     activeSocraticCard,
     highlightBox,
+    studentSelection,
     cameraFocus,
     isFollowingTutor,
     activeQuranRecitingKey,
@@ -1699,7 +2123,10 @@ export function useLiveWhiteboardTutor(
     micNotice,
     startLiveSession,
     stopLiveSession,
+    restoreSessionSnapshot,
     sendTextMessage,
+    selectBoardTarget,
+    askAboutBoardSelection,
     submitSocraticAnswer,
     revealSocraticHint,
     revealSocraticAndContinue,

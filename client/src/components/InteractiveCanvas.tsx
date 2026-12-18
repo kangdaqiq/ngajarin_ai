@@ -11,6 +11,7 @@ import type {
   CameraFocus,
   CanvasBoardItem,
   ChoiceOption,
+  StudentBoardSelection,
 } from '../types/lesson';
 import { HandwritingText } from './HandwritingText';
 import { DiagramCard } from './DiagramCard';
@@ -24,6 +25,7 @@ import ngajarinMascot from '../assets/ngajarin-mascot.png';
 interface InteractiveCanvasProps {
   items: CanvasBoardItem[];
   highlightBox: ActiveHighlightBox | null;
+  studentSelection: StudentBoardSelection | null;
   cameraFocus: CameraFocus;
   isFollowingTutor: boolean;
   isPaused: boolean;
@@ -33,6 +35,7 @@ interface InteractiveCanvasProps {
   isVoiceListening: boolean;
   liveVoiceTranscript: string;
   onManualCameraMove: () => void;
+  onSelectBoardTarget: (selection: StudentBoardSelection | null) => void;
   onSelectChoice: (cardId: string, option: ChoiceOption) => void;
   onRetrySocraticCard: (cardId: string) => void;
   onPlayQuranAyah: (cardId: string, ayahNumber: number) => void;
@@ -62,9 +65,162 @@ function getTouchMidpoint(
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
+function truncateLabel(text: string, maxLen = 46): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}…`;
+}
+
+function measureSubElementCanvasRect(
+  cardEl: HTMLElement,
+  subEl: HTMLElement | null,
+  itemX: number,
+  itemY: number
+): { x: number; y: number; width: number; height: number } {
+  const cardRect = cardEl.getBoundingClientRect();
+  const scaleX = cardEl.offsetWidth > 0 && cardRect.width > 0 ? cardRect.width / cardEl.offsetWidth : 1;
+  const scaleY = cardEl.offsetHeight > 0 && cardRect.height > 0 ? cardRect.height / cardEl.offsetHeight : 1;
+
+  if (subEl && cardRect.width > 0 && cardRect.height > 0) {
+    const subRect = subEl.getBoundingClientRect();
+    const relLeft = (subRect.left - cardRect.left) / scaleX;
+    const relTop = (subRect.top - cardRect.top) / scaleY;
+    const w = Math.max(80, subRect.width / scaleX);
+    const h = Math.max(28, subRect.height / scaleY);
+    return {
+      x: Math.round(itemX + relLeft - 6),
+      y: Math.round(itemY + relTop - 4),
+      width: Math.round(w + 12),
+      height: Math.round(h + 8),
+    };
+  }
+
+  return {
+    x: Math.round(itemX - 8),
+    y: Math.round(itemY - 6),
+    width: Math.max(120, Math.round((cardEl.offsetWidth || 440) + 16)),
+    height: Math.max(40, Math.round((cardEl.offsetHeight || 120) + 12)),
+  };
+}
+
+function resolveTappedBoardSelection(
+  targetEl: HTMLElement,
+  items: CanvasBoardItem[]
+): StudentBoardSelection | null {
+  const cardEl = targetEl.closest<HTMLElement>('[data-board-item-id]');
+  if (!cardEl) return null;
+  const itemId = cardEl.getAttribute('data-board-item-id');
+  if (!itemId) return null;
+  const item = items.find((it) => it.id === itemId);
+  if (!item) return null;
+
+  if (item.kind === 'handwriting') {
+    const lineEl = targetEl.closest<HTMLElement>('[data-hw-line-index]');
+    const lineIdxStr = lineEl?.getAttribute('data-hw-line-index');
+    const lines = item.text.split('\n');
+    const lineIdx = lineIdxStr !== null && lineIdxStr !== undefined ? Number(lineIdxStr) : -1;
+    const lineText =
+      lineIdx >= 0 && lineIdx < lines.length && lines[lineIdx]?.trim()
+        ? lines[lineIdx]!.trim()
+        : item.text.trim();
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(lineText),
+      detailText: `Catatan papan (id="${item.id}"): "${lineText}"`,
+      rect: measureSubElementCanvasRect(cardEl, lineEl, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'table') {
+    const rowEl = targetEl.closest<HTMLElement>('[data-table-row-index]');
+    const rowIdxStr = rowEl?.getAttribute('data-table-row-index');
+    const rowIdx = rowIdxStr !== null && rowIdxStr !== undefined ? Number(rowIdxStr) : -1;
+    const rowCells = rowIdx >= 0 && rowIdx < item.rows.length ? item.rows[rowIdx] : null;
+    if (rowCells && rowCells.length > 0) {
+      const formatted = rowCells
+        .map((cell, idx) => `${item.headers[idx] || `Kolom ${idx + 1}`}: ${cell}`)
+        .join(' | ');
+      return {
+        itemId: item.id,
+        itemKind: item.kind,
+        label: truncateLabel(`${item.title} — ${rowCells.join(' • ')}`),
+        detailText: `Baris tabel "${item.title}" (id="${item.id}"): ${formatted}`,
+        rect: measureSubElementCanvasRect(cardEl, rowEl, item.x, item.y),
+      };
+    }
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Tabel: ${item.title}`),
+      detailText: `Tabel "${item.title}" (id="${item.id}") dengan kolom [${item.headers.join(', ')}]`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'quran_ayah') {
+    const ayahEl = targetEl.closest<HTMLElement>('[data-quran-ayah-key]');
+    const ayahKey = ayahEl?.getAttribute('data-quran-ayah-key');
+    const ayahNum = ayahKey ? Number(ayahKey.split(':')[1]) : NaN;
+    const ayahObj = Number.isFinite(ayahNum)
+      ? item.ayahs.find((a) => a.number === ayahNum)
+      : undefined;
+    const surahTitle = item.surahNameLatin || `Surah ${item.surahNumber}`;
+    if (ayahObj) {
+      return {
+        itemId: item.id,
+        itemKind: item.kind,
+        label: truncateLabel(`QS. ${surahTitle} Ayat ${ayahObj.number}`),
+        detailText: `QS. ${surahTitle} (${item.surahNumber}) Ayat ${ayahObj.number} (id="${item.id}") — Latin: "${ayahObj.latin}", Arti: "${ayahObj.translation}"`,
+        rect: measureSubElementCanvasRect(cardEl, ayahEl, item.x, item.y),
+      };
+    }
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`QS. ${surahTitle}: ${item.startAyah}${item.endAyah > item.startAyah ? `–${item.endAyah}` : ''}`),
+      detailText: `Kartu Ayat QS. ${surahTitle} ayat ${item.startAyah}–${item.endAyah} (id="${item.id}")`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'math_card') {
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Rumus: ${item.title || item.latex}`),
+      detailText: `Kartu Rumus "${item.title || 'Rumus'}" (id="${item.id}"): LaTeX="${item.latex}"${item.caption ? `, keterangan="${item.caption}"` : ''}`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'diagram') {
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Diagram: ${item.caption}`),
+      detailText: `Diagram "${item.caption}" (id="${item.id}")`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'socratic_card') {
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Uji Logika: ${item.targetConcept}`),
+      detailText: `Kartu Uji Logika (id="${item.id}", konsep="${item.targetConcept}"): "${item.question}"`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  return null;
+}
+
 export function InteractiveCanvas({
   items,
   highlightBox,
+  studentSelection,
   cameraFocus,
   isFollowingTutor,
   isPaused,
@@ -74,6 +230,7 @@ export function InteractiveCanvas({
   isVoiceListening,
   liveVoiceTranscript,
   onManualCameraMove,
+  onSelectBoardTarget,
   onSelectChoice,
   onRetrySocraticCard,
   onPlayQuranAyah,
@@ -93,6 +250,12 @@ export function InteractiveCanvas({
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragOriginRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
+  const tapCandidateRef = useRef<{
+    x: number;
+    y: number;
+    target: HTMLElement;
+    moved: boolean;
+  } | null>(null);
   const pinchOriginRef = useRef<{
     dist: number;
     midX: number;
@@ -173,6 +336,12 @@ export function InteractiveCanvas({
     const pointers = Array.from(activePointersRef.current.values());
     if (pointers.length === 1) {
       pinchOriginRef.current = null;
+      tapCandidateRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        target,
+        moved: false,
+      };
       dragOriginRef.current = {
         x: event.clientX,
         y: event.clientY,
@@ -180,6 +349,7 @@ export function InteractiveCanvas({
         ty: transformRef.current.ty,
       };
     } else if (pointers.length >= 2) {
+      if (tapCandidateRef.current) tapCandidateRef.current.moved = true;
       const p1 = pointers[0]!;
       const p2 = pointers[1]!;
       const rect = containerRef.current?.getBoundingClientRect();
@@ -230,7 +400,8 @@ export function InteractiveCanvas({
 
     const dx = event.clientX - origin.x;
     const dy = event.clientY - origin.y;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+      if (tapCandidateRef.current) tapCandidateRef.current.moved = true;
       onManualCameraMove();
     }
 
@@ -262,9 +433,26 @@ export function InteractiveCanvas({
     }
 
     if (remaining.length === 0) {
+      const candidate = tapCandidateRef.current;
+      tapCandidateRef.current = null;
       setIsDragging(false);
       dragOriginRef.current = null;
       pinchOriginRef.current = null;
+
+      if (candidate && !candidate.moved && event.type === 'pointerup') {
+        const resolved = resolveTappedBoardSelection(candidate.target, items);
+        if (resolved) {
+          onSelectBoardTarget(
+            studentSelection &&
+              studentSelection.itemId === resolved.itemId &&
+              studentSelection.label === resolved.label
+              ? null
+              : resolved
+          );
+        } else if (studentSelection) {
+          onSelectBoardTarget(null);
+        }
+      }
     }
   };
 
@@ -340,6 +528,13 @@ export function InteractiveCanvas({
                   key={item.id}
                   item={item}
                   activeRecitingKey={activeQuranRecitingKey}
+                  activeHighlight={
+                    highlightBox &&
+                    highlightBox.targetItemId === item.id &&
+                    highlightBox.variant !== 'student'
+                      ? { label: highlightBox.label, matchText: highlightBox.matchText }
+                      : null
+                  }
                   onPlayAyah={onPlayQuranAyah}
                   onPlayAllAyahs={onPlayQuranAll}
                   onStopAudio={onStopQuranAudio}
@@ -369,10 +564,17 @@ export function InteractiveCanvas({
           }
         })}
 
-        {highlightBox && (
+        {highlightBox &&
+          !(
+            highlightBox.variant !== 'student' &&
+            highlightBox.targetItemId &&
+            items.some((it) => it.id === highlightBox.targetItemId && it.kind === 'quran_ayah')
+          ) && (
           <div
             key={highlightBox.id}
-            className={`solvely-highlight-box ${highlightBox.isNonContiguous ? 'is-non-contiguous' : ''}`}
+            className={`solvely-highlight-box ${highlightBox.isNonContiguous ? 'is-non-contiguous' : ''} ${
+              highlightBox.variant === 'student' ? 'is-student-pointer' : ''
+            }`}
             style={{
               left: `${highlightBox.targetX}px`,
               top: `${highlightBox.targetY}px`,
@@ -383,6 +585,20 @@ export function InteractiveCanvas({
             {highlightBox.label && (
               <span className="solvely-highlight-label">{highlightBox.label}</span>
             )}
+          </div>
+        )}
+
+        {studentSelection && (
+          <div
+            className="solvely-student-selection-box"
+            style={{
+              left: `${studentSelection.rect.x}px`,
+              top: `${studentSelection.rect.y}px`,
+              width: `${studentSelection.rect.width}px`,
+              height: `${studentSelection.rect.height}px`,
+            }}
+          >
+            <span className="solvely-student-selection-tag">Ditunjuk olehmu</span>
           </div>
         )}
       </div>

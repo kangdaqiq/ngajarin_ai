@@ -72,6 +72,7 @@ import {
 } from './geminiPool.js';
 import {
   buildLiveTutorSystemPrompt,
+  LIVE_LMS_MODULE_TOOLS,
   LIVE_TUTOR_VOICE_NAME,
   LIVE_WHITEBOARD_TOOLS,
   type LiveTeachingStyle,
@@ -80,6 +81,51 @@ import {
   executeLiveBoardTool,
   type LiveBoardActionPayload,
 } from './liveBoardToolExecutor.js';
+import {
+  authenticateRequest,
+  DEV_DEMO_STUDENTS,
+  getAllowedLmsOrigins,
+  isDevLmsLoginEnabled,
+  issueSessionToken,
+  verifyLmsApiKey,
+  verifyLmsSsoToken,
+  verifySessionToken,
+  type AuthenticatedStudentUser,
+  type LmsLaunchMode,
+} from './auth/lmsAuth.js';
+import {
+  buildClientModuleSummary,
+  buildModuleCurriculumPromptBlock,
+  fetchLmsModuleBrief,
+  invalidateModuleBriefCache,
+  rememberTrustedLmsOrigin,
+  type LmsModuleBrief,
+} from './lmsModuleContext.js';
+import {
+  compileLmsModuleLesson,
+  getCompileLessonJob,
+  deleteCompiledAudioFiles,
+  resolveCompiledAudioFilePath,
+  resynthesizeSingleStepAudio,
+  startCompileLessonJob,
+} from './lmsLessonCompiler.js';
+import { parseModuleDocumentWithAi } from './lmsDocumentParser.js';
+import { evaluateModuleDetour } from './lmsDetourEngine.js';
+import { emitLmsWebhookEvent } from './lmsWebhookClient.js';
+import {
+  appendSessionMessage,
+  buildLiveResumePromptBlock,
+  createSession,
+  dedupeEmptyModuleSessions,
+  deleteSessionForUser,
+  findLatestSessionForModule,
+  getSessionDetailForUser,
+  getStudentProgressSummary,
+  listSessionsForUser,
+  updateSessionForUser,
+  upsertUser,
+  type StoredLayoutState,
+} from './storage/sessionStore.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const DEFAULT_LIVE_MODEL =
@@ -88,6 +134,11 @@ const DEFAULT_LIVE_MODEL =
 interface SetupConfigPayload {
   preset?: 'ngajarin_live';
   teachingStyle?: LiveTeachingStyle;
+  sessionToken?: string;
+  sessionId?: string;
+  moduleSlug?: string;
+  lessonId?: string;
+  launchMode?: LmsLaunchMode;
   model?: string;
   voiceName?: string;
   systemInstruction?: string;
@@ -123,13 +174,62 @@ type ServerToClientMessage =
   | { type: 'turn_complete' }
   | { type: 'tool_call'; functionCalls: OutgoingToolCallItem[] }
   | { type: 'board_action'; action: LiveBoardActionPayload }
+  | { type: 'session_synced'; sessionId: string; title: string }
   | { type: 'tool_call_cancellation'; ids: string[] }
   | { type: 'error'; message: string }
   | { type: 'session_closed'; reason?: string };
 
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+const configuredLmsOrigins = (process.env.LMS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+const configuredClientOrigins = (process.env.CLIENT_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+const allowedCorsOriginSet = new Set<string>([
+  ...configuredLmsOrigins,
+  ...configuredClientOrigins,
+  ...(isDevLmsLoginEnabled()
+    ? [
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:4173',
+        'http://127.0.0.1:4173',
+      ]
+    : []),
+]);
+const DEV_LAN_ORIGIN_RE =
+  /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|[^/]+\.local)(:\d+)?$/i;
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const clean = origin.replace(/\/$/, '');
+      if (
+        allowedCorsOriginSet.size === 0 ||
+        allowedCorsOriginSet.has(clean) ||
+        (isDevLmsLoginEnabled() && DEV_LAN_ORIGIN_RE.test(clean))
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} tidak diizinkan oleh CORS.`));
+    },
+    credentials: true,
+  })
+);
+// Allow cross-origin iframe embedding from Laravel LMS cleanly
+app.use((_req, res, next) => {
+  res.removeHeader('X-Frame-Options');
+  next();
+});
+app.use(express.json({ limit: '20mb' }));
 void loadLearnedRules();
 
 app.get('/health', (_req: Request, res: Response) => {
@@ -611,6 +711,17 @@ app.post('/api/generate-lesson', async (req: Request, res: Response) => {
     : [];
   const sessionContext = sanitizeSessionContext(body.sessionContext);
   const sessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+  const moduleSlug = typeof body.moduleSlug === 'string' && body.moduleSlug.trim() ? body.moduleSlug.trim() : undefined;
+  const lessonId =
+    typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+      ? Number(body.lessonId) || undefined
+      : undefined;
+  const cardId = typeof body.cardId === 'string' && body.cardId.trim() ? body.cardId.trim() : undefined;
+  const hintsUsed =
+    typeof body.hintsUsed === 'number' && Number.isFinite(body.hintsUsed)
+      ? Math.max(0, Math.floor(body.hintsUsed))
+      : 0;
+  const authUser = authenticateRequest(req);
 
   if (!prompt) {
     res.status(400).json({ error: 'Field "prompt" wajib diisi.' });
@@ -939,6 +1050,17 @@ app.post('/api/evaluate-thinking', async (req: Request, res: Response) => {
     : undefined;
   const sessionContext = sanitizeSessionContext(body.sessionContext);
   const sessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+  const moduleSlug = typeof body.moduleSlug === 'string' && body.moduleSlug.trim() ? body.moduleSlug.trim() : undefined;
+  const lessonId =
+    typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+      ? Number(body.lessonId) || undefined
+      : undefined;
+  const cardId = typeof body.cardId === 'string' && body.cardId.trim() ? body.cardId.trim() : undefined;
+  const hintsUsed =
+    typeof body.hintsUsed === 'number' && Number.isFinite(body.hintsUsed)
+      ? Math.max(0, Math.floor(body.hintsUsed))
+      : 0;
+  const authUser = authenticateRequest(req);
 
   if (!question || !studentAnswer) {
     res.status(400).json({ error: 'Field "question" dan "studentAnswer" wajib diisi.' });
@@ -995,6 +1117,32 @@ app.post('/api/evaluate-thinking', async (req: Request, res: Response) => {
         newTopicPrompt: evaluation.newTopicPrompt,
       },
     });
+    if (authUser && moduleSlug) {
+      const cardStatus = evaluation.shouldContinueTimeline
+        ? evaluation.masteryStatus === 'needs_review'
+          ? 'needs_review'
+          : 'mastered'
+        : 'in_progress';
+      void emitLmsWebhookEvent({
+        eventType: 'socratic.evaluated',
+        studentId: authUser.id,
+        studentKey: authUser.studentKey,
+        moduleSlug,
+        lessonId: lessonId ?? null,
+        ngajarinSessionId: sessionId ?? null,
+        payload: {
+          card_id: cardId || `socratic-${lessonId ?? 'card'}`,
+          student_question: studentAnswer,
+          tutor_answer: evaluation.feedbackNarration,
+          verdict: evaluation.verdict,
+          status: cardStatus,
+          attempt_count: attemptCount,
+          hints_used: hintsUsed,
+          revealed: cardStatus === 'needs_review',
+          takeaway: evaluation.boardTakeaway || revealSummary,
+        },
+      });
+    }
     res.json(evaluation);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Gagal mengevaluasi jawaban.';
@@ -1017,6 +1165,17 @@ app.post('/api/voice-chat-reply', async (req: Request, res: Response) => {
   const isAiSpeaking = body.isAiSpeaking === true;
   const sessionContext = sanitizeSessionContext(body.sessionContext);
   const sessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+  const moduleSlug = typeof body.moduleSlug === 'string' && body.moduleSlug.trim() ? body.moduleSlug.trim() : undefined;
+  const lessonId =
+    typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+      ? Number(body.lessonId) || undefined
+      : undefined;
+  const cardId = typeof body.cardId === 'string' && body.cardId.trim() ? body.cardId.trim() : undefined;
+  const hintsUsed =
+    typeof body.hintsUsed === 'number' && Number.isFinite(body.hintsUsed)
+      ? Math.max(0, Math.floor(body.hintsUsed))
+      : 0;
+  const authUser = authenticateRequest(req);
 
   if (!spokenText) {
     res.json({ isClearAndRelevant: false, intent: 'ignore_noise', reason: 'Teks kosong.' });
@@ -1313,6 +1472,837 @@ app.delete('/api/learned-rules/:id', async (req: Request, res: Response) => {
   }
 });
 
+// =====================================================================
+// LMS SSO Authentication (Laravel JWT HS256) & Student Chat History API
+// =====================================================================
+
+app.post('/api/auth/lms-exchange', async (req: Request, res: Response) => {
+  const body = isRecord(req.body) ? req.body : {};
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  if (!token) {
+    res.status(400).json({ error: 'Token SSO LMS wajib disertakan.' });
+    return;
+  }
+
+  const verified = verifyLmsSsoToken(token);
+  if (!verified) {
+    res.status(401).json({ error: 'Token SSO LMS tidak valid atau sudah kedaluwarsa.' });
+    return;
+  }
+
+  upsertUser(verified.user);
+  rememberTrustedLmsOrigin(verified.lmsOrigin);
+  const { sessionToken, expiresAt } = issueSessionToken(verified.user);
+
+  const launchMode: LmsLaunchMode = verified.launchMode ?? (verified.moduleSlug ? 'module_guided' : 'free_tutor');
+  let moduleContext = null;
+  let activeSession = null;
+
+  if (verified.moduleSlug) {
+    const brief = await fetchLmsModuleBrief(verified.moduleSlug, {
+      studentKey: verified.user.studentKey,
+      lessonId: verified.lessonId,
+      includeDraft: verified.user.role === 'teacher' || verified.user.role === 'admin',
+      forceRefresh: true,
+    });
+    if (brief) {
+      moduleContext = buildClientModuleSummary(brief, launchMode);
+      const existing = findLatestSessionForModule(verified.user.id, brief.module.slug);
+      if (existing) {
+        updateSessionForUser(existing.id, verified.user.id, {
+          lmsLessonId: brief.active_lesson ? String(brief.active_lesson.id) : verified.lessonId ?? null,
+          launchMode,
+          teachingStyle: verified.defaultMode ?? brief.module.default_mode,
+        });
+        dedupeEmptyModuleSessions(verified.user.id, brief.module.slug, existing.id);
+        activeSession = getSessionDetailForUser(existing.id, verified.user.id) ?? existing;
+      } else {
+        activeSession = createSession(verified.user.id, {
+          title: brief.module.title,
+          subjectTag: brief.module.elements[0] ?? 'PAI',
+          lmsModuleId: String(brief.module.id),
+          lmsModuleSlug: brief.module.slug,
+          lmsLessonId: brief.active_lesson ? String(brief.active_lesson.id) : verified.lessonId,
+          launchMode,
+          teachingStyle: verified.defaultMode ?? brief.module.default_mode,
+        });
+        dedupeEmptyModuleSessions(verified.user.id, brief.module.slug, activeSession.id);
+      }
+    }
+  }
+
+  res.json({
+    user: verified.user,
+    sessionToken,
+    expiresAt,
+    courseId: verified.courseId,
+    topicTitle: verified.topicTitle,
+    launchMode,
+    moduleId: verified.moduleId,
+    moduleSlug: verified.moduleSlug,
+    lessonId: verified.lessonId,
+    defaultMode: verified.defaultMode ?? moduleContext?.defaultMode,
+    embed: verified.embed ?? false,
+    allowedParentOrigins: Array.from(
+      new Set([
+        ...getAllowedLmsOrigins(),
+        ...(verified.lmsOrigin ? [verified.lmsOrigin] : []),
+      ])
+    ),
+    moduleContext,
+    activeSession,
+  });
+});
+
+app.get('/api/auth/dev-accounts', (_req: Request, res: Response) => {
+  const enabled = isDevLmsLoginEnabled();
+  const explicitPublic = (process.env.LMS_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  const allowedList = (process.env.LMS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const preferredOrigin =
+    explicitPublic ||
+    allowedList.find((o) => !/localhost|127\.0\.0\.1/i.test(o)) ||
+    allowedList[0] ||
+    'https://millatuna.jagattech.my.id';
+  const lmsLoginUrl = preferredOrigin.endsWith('/login')
+    ? preferredOrigin
+    : `${preferredOrigin}/login`;
+
+  res.json({
+    enabled,
+    accounts: enabled ? DEV_DEMO_STUDENTS : [],
+    lmsLoginUrl,
+  });
+});
+
+app.post('/api/auth/dev-login', (req: Request, res: Response) => {
+  if (!isDevLmsLoginEnabled()) {
+    res.status(403).json({ error: 'Mode login dev dinonaktifkan. Masuk melalui LMS resmi.' });
+    return;
+  }
+
+  const body = isRecord(req.body) ? req.body : {};
+  const requestedId = typeof body.studentId === 'string' ? body.studentId.trim() : '';
+  const preset = DEV_DEMO_STUDENTS.find((s) => s.id === requestedId);
+
+  const user: AuthenticatedStudentUser = preset
+    ? preset
+    : {
+        id:
+          requestedId ||
+          `lms-dev-${(typeof body.name === 'string' ? body.name : 'siswa')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .slice(0, 28)}`,
+        name:
+          typeof body.name === 'string' && body.name.trim()
+            ? body.name.trim().slice(0, 100)
+            : DEV_DEMO_STUDENTS[0]!.name,
+        className:
+          typeof body.className === 'string' && body.className.trim()
+            ? body.className.trim().slice(0, 60)
+            : DEV_DEMO_STUDENTS[0]!.className,
+        role: 'student',
+        schoolId: 'dev-lms',
+        authSource: 'dev',
+      };
+
+  upsertUser(user);
+  const { sessionToken, expiresAt } = issueSessionToken(user);
+  res.json({ user, sessionToken, expiresAt });
+});
+
+app.get('/api/auth/me', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Sesi belum terautentikasi. Silakan masuk melalui LMS.' });
+    return;
+  }
+  res.json({ user });
+});
+
+app.get('/api/sessions', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk melihat riwayat belajar.' });
+    return;
+  }
+  const limit = Number(req.query.limit) || 50;
+  res.json({ sessions: listSessionsForUser(user.id, limit) });
+});
+
+app.post('/api/sessions', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk membuat sesi belajar.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const title = typeof body.title === 'string' ? body.title : undefined;
+  const subjectTag = typeof body.subjectTag === 'string' ? body.subjectTag : undefined;
+  const lmsModuleId = typeof body.lmsModuleId === 'string' ? body.lmsModuleId : undefined;
+  const lmsModuleSlug = typeof body.lmsModuleSlug === 'string' ? body.lmsModuleSlug : undefined;
+  const lmsLessonId = typeof body.lmsLessonId === 'string' ? body.lmsLessonId : undefined;
+  const launchMode: LmsLaunchMode | undefined =
+    body.launchMode === 'module_guided' ||
+    body.launchMode === 'lesson_qa' ||
+    body.launchMode === 'free_tutor'
+      ? body.launchMode
+      : undefined;
+  const teachingStyle: LiveTeachingStyle = body.teachingStyle === 'direct' ? 'direct' : 'socratic';
+
+  const forceNew = body.forceNew === true;
+
+  upsertUser(user);
+  if (lmsModuleSlug && !forceNew) {
+    const existing = findLatestSessionForModule(user.id, lmsModuleSlug);
+    if (existing) {
+      updateSessionForUser(existing.id, user.id, {
+        lmsLessonId: lmsLessonId ?? existing.lmsLessonId ?? null,
+        launchMode: launchMode ?? existing.launchMode,
+        teachingStyle,
+      });
+      dedupeEmptyModuleSessions(user.id, lmsModuleSlug, existing.id);
+      const refreshed = getSessionDetailForUser(existing.id, user.id) ?? existing;
+      res.json({ session: refreshed, reused: true });
+      return;
+    }
+  }
+
+  const session = createSession(user.id, {
+    title,
+    subjectTag,
+    lmsModuleId,
+    lmsModuleSlug,
+    lmsLessonId,
+    launchMode,
+    teachingStyle,
+  });
+  res.status(201).json({ session });
+});
+
+app.get('/api/sessions/:id', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const sessionId = String(req.params.id || '').trim();
+  const detail = getSessionDetailForUser(sessionId, user.id);
+  if (!detail) {
+    res.status(404).json({ error: 'Sesi riwayat tidak ditemukan atau bukan milik akun ini.' });
+    return;
+  }
+  res.json({ session: detail });
+});
+
+app.patch('/api/sessions/:id', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const sessionId = String(req.params.id || '').trim();
+  const body = isRecord(req.body) ? req.body : {};
+
+  let layoutState: StoredLayoutState | undefined;
+  if (isRecord(body.layoutState)) {
+    const rawProgress = isRecord(body.layoutState.compiledProgress)
+      ? body.layoutState.compiledProgress
+      : undefined;
+    let compiledProgress: StoredLayoutState['compiledProgress'];
+    if (rawProgress) {
+      compiledProgress = {};
+      for (const [k, v] of Object.entries(rawProgress).slice(0, 60)) {
+        if (!isRecord(v)) continue;
+        const stepIdx = Number(v.lastStepIndex);
+        const pkgVer = Number(v.packageVersion);
+        if (!Number.isFinite(stepIdx) || stepIdx < 0) continue;
+        compiledProgress[String(k).slice(0, 32)] = {
+          packageVersion: Number.isFinite(pkgVer) && pkgVer > 0 ? Math.floor(pkgVer) : 1,
+          lastStepIndex: Math.floor(stepIdx),
+          completed: Boolean(v.completed),
+          updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt.slice(0, 40) : undefined,
+        };
+      }
+    }
+    layoutState = {
+      leftY: typeof body.layoutState.leftY === 'number' ? body.layoutState.leftY : 64,
+      rightY: typeof body.layoutState.rightY === 'number' ? body.layoutState.rightY : 118,
+      lastFocusedItemId:
+        typeof body.layoutState.lastFocusedItemId === 'string'
+          ? body.layoutState.lastFocusedItemId
+          : null,
+      ...(compiledProgress ? { compiledProgress } : {}),
+    };
+  }
+
+  const updated = updateSessionForUser(sessionId, user.id, {
+    title: typeof body.title === 'string' ? body.title : undefined,
+    subjectTag:
+      typeof body.subjectTag === 'string'
+        ? body.subjectTag
+        : body.subjectTag === null
+          ? null
+          : undefined,
+    teachingStyle:
+      body.teachingStyle === 'socratic' || body.teachingStyle === 'direct'
+        ? body.teachingStyle
+        : undefined,
+    boardItems: Array.isArray(body.boardItems) ? body.boardItems : undefined,
+    layoutState,
+    summaryContext: typeof body.summaryContext === 'string' ? body.summaryContext : undefined,
+    masteredCount: typeof body.masteredCount === 'number' ? body.masteredCount : undefined,
+  });
+
+  if (!updated) {
+    res.status(404).json({ error: 'Sesi riwayat tidak ditemukan atau bukan milik akun ini.' });
+    return;
+  }
+  res.json({ session: updated });
+});
+
+app.post('/api/sessions/:id/messages', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const sessionId = String(req.params.id || '').trim();
+  const body = isRecord(req.body) ? req.body : {};
+  const role: 'student' | 'tutor' | 'system' =
+    body.role === 'student' || body.role === 'tutor' || body.role === 'system'
+      ? body.role
+      : 'tutor';
+  const kind: 'voice' | 'text' | 'board_action' | 'socratic_eval' =
+    body.kind === 'voice' ||
+    body.kind === 'text' ||
+    body.kind === 'board_action' ||
+    body.kind === 'socratic_eval'
+      ? body.kind
+      : 'text';
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  if (!content) {
+    res.status(400).json({ error: 'Isi pesan tidak boleh kosong.' });
+    return;
+  }
+  const msg = appendSessionMessage(sessionId, user.id, {
+    role,
+    kind,
+    content,
+    meta: isRecord(body.meta) ? body.meta : undefined,
+  });
+  if (!msg) {
+    res.status(404).json({ error: 'Sesi riwayat tidak ditemukan atau bukan milik akun ini.' });
+    return;
+  }
+  res.status(201).json({ message: msg });
+});
+
+app.delete('/api/sessions/:id', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const sessionId = String(req.params.id || '').trim();
+  const ok = deleteSessionForUser(sessionId, user.id);
+  if (!ok) {
+    res.status(404).json({ error: 'Sesi riwayat tidak ditemukan atau bukan milik akun ini.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// Authenticated client endpoint to fetch/switch LMS module context without re-issuing JWT
+app.get('/api/lms/modules/:slug/context', async (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk memuat konteks modul LMS.' });
+    return;
+  }
+  const slug = String(req.params.slug || '').trim();
+  const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId.trim() : undefined;
+  const launchMode: LmsLaunchMode =
+    req.query.launchMode === 'lesson_qa'
+      ? 'lesson_qa'
+      : req.query.launchMode === 'free_tutor'
+        ? 'free_tutor'
+        : 'module_guided';
+
+  const brief = await fetchLmsModuleBrief(slug, {
+    studentKey: user.studentKey,
+    lessonId,
+    includeDraft: user.role === 'teacher' || user.role === 'admin',
+    forceRefresh: req.query.refresh === '1',
+  });
+  if (!brief) {
+    res.status(404).json({ error: 'Konteks modul LMS tidak ditemukan atau server LMS belum aktif.' });
+    return;
+  }
+
+  res.json({
+    moduleContext: buildClientModuleSummary(brief, launchMode),
+  });
+});
+
+// Authenticated client endpoint to manually mark a module lesson completed and sync back to LMS
+app.post('/api/lms/modules/:slug/lessons/:lessonId/complete', async (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const slug = String(req.params.slug || '').trim();
+  const lessonId = Math.round(Number(req.params.lessonId));
+  if (!slug || !Number.isFinite(lessonId) || lessonId <= 0) {
+    res.status(400).json({ error: 'slug dan lessonId wajib valid.' });
+    return;
+  }
+
+  const brief = await fetchLmsModuleBrief(slug, {
+    studentKey: user.studentKey,
+    lessonId,
+  });
+  const body = isRecord(req.body) ? req.body : {};
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId : null;
+  const masterySummary =
+    typeof body.masterySummary === 'string' && body.masterySummary.trim()
+      ? body.masterySummary.trim()
+      : 'Diselesaikan oleh siswa dari ruang AI Tutor.';
+
+  const webhookRes = await emitLmsWebhookEvent({
+    eventType: 'lesson.mastered',
+    studentId: user.id,
+    studentKey: user.studentKey,
+    moduleId: brief?.module.id ?? null,
+    moduleSlug: slug,
+    lessonId,
+    ngajarinSessionId: sessionId,
+    payload: {
+      mastery_summary: masterySummary,
+      mastery_score: 100,
+    },
+  });
+
+  invalidateModuleBriefCache(slug, user.studentKey);
+  const refreshed = await fetchLmsModuleBrief(slug, {
+    studentKey: user.studentKey,
+    lessonId,
+    forceRefresh: true,
+  });
+
+  res.json({
+    ok: webhookRes.ok,
+    progressPercent: webhookRes.progressPercent ?? refreshed?.student_context.progress_percent ?? 0,
+    completedLessonIds:
+      webhookRes.completedLessonIds ?? refreshed?.student_context.completed_lesson_ids ?? [],
+    moduleContext: refreshed ? buildClientModuleSummary(refreshed, 'module_guided') : null,
+  });
+});
+
+// Static pre-baked audio serving for 1x teacher-compiled LMS module lessons (immutable cache)
+app.get('/api/compiled-audio/:file', (req: Request, res: Response) => {
+  const fileName = String(req.params.file || '').trim();
+  const fullPath = resolveCompiledAudioFilePath(fileName);
+  if (!fullPath) {
+    res.status(400).json({ error: 'Nama file audio tidak valid.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(fullPath, (err) => {
+    if (err && !res.headersSent) {
+      res.status(404).json({ error: 'Audio kompilasi tidak ditemukan.' });
+    }
+  });
+});
+
+// Server-to-server endpoint called by Laravel LMS when teacher clicks "Generate Paket AI (1x)"
+app.post('/api/lms/compile-lesson', async (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const teachingStyle: LiveTeachingStyle = body.teachingStyle === 'direct' ? 'direct' : 'socratic';
+
+  let brief: LmsModuleBrief | null = null;
+  if (isRecord(body.brief) && isRecord(body.brief.module) && isRecord(body.brief.active_lesson)) {
+    brief = body.brief as unknown as LmsModuleBrief;
+  } else if (typeof body.moduleSlug === 'string' && body.moduleSlug.trim()) {
+    brief = await fetchLmsModuleBrief(body.moduleSlug.trim(), {
+      lessonId: typeof body.lessonId === 'number' || typeof body.lessonId === 'string' ? body.lessonId : undefined,
+      forceRefresh: true,
+    });
+  }
+
+  if (!brief || !brief.active_lesson) {
+    res.status(400).json({ error: 'Data brief modul/sub-bab tidak lengkap untuk dikompilasi.' });
+    return;
+  }
+
+  try {
+    console.log(
+      `[LMS Compile] Compiling 1x lesson "${brief.active_lesson.title}" (module=${brief.module.slug}, style=${teachingStyle})...`
+    );
+    const compiled = await compileLmsModuleLesson(brief, teachingStyle);
+    invalidateModuleBriefCache(brief.module.slug);
+    console.log(
+      `[LMS Compile] Done "${compiled.lessonTitle}" -> ${compiled.stepsCount} steps (~${compiled.estimatedDurationSec}s)`
+    );
+    res.json({ compiled });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal menyusun paket pelajaran AI.';
+    console.error('[LMS Compile] Error:', msg);
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Async start endpoint so Laravel LMS never hits PHP 60s timeout & can show real-time progress!
+app.post('/api/lms/compile-lesson-async', async (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const teachingStyle: LiveTeachingStyle = body.teachingStyle === 'direct' ? 'direct' : 'socratic';
+
+  let brief: LmsModuleBrief | null = null;
+  if (isRecord(body.brief) && isRecord(body.brief.module) && isRecord(body.brief.active_lesson)) {
+    brief = body.brief as unknown as LmsModuleBrief;
+  } else if (typeof body.moduleSlug === 'string' && body.moduleSlug.trim()) {
+    brief = await fetchLmsModuleBrief(body.moduleSlug.trim(), {
+      lessonId:
+        typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+          ? body.lessonId
+          : undefined,
+      forceRefresh: true,
+    });
+  }
+
+  if (!brief || !brief.active_lesson) {
+    res.status(400).json({ error: 'Data brief modul/sub-bab tidak lengkap untuk dikompilasi.' });
+    return;
+  }
+
+  const job = startCompileLessonJob(brief, teachingStyle);
+  invalidateModuleBriefCache(brief.module.slug);
+  console.log(
+    `[LMS Compile:Async] Started ${job.jobId} for "${job.lessonTitle}" (module=${job.moduleSlug}, style=${teachingStyle})`
+  );
+  res.status(202).json({
+    jobId: job.jobId,
+    status: job.status,
+    stage: job.stage,
+    percent: job.percent,
+    stageLabel: job.stageLabel,
+    completedSteps: job.completedSteps,
+    totalSteps: job.totalSteps,
+  });
+});
+
+// Poll real-time compile progress (returns compiled payload once status === 'completed')
+app.get('/api/lms/compile-jobs/:jobId', (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const jobId = String(req.params.jobId || '').trim();
+  const job = getCompileLessonJob(jobId);
+  if (!job) {
+    res.status(404).json({ error: 'Job kompilasi tidak ditemukan atau sudah kedaluwarsa.' });
+    return;
+  }
+  res.json({
+    jobId: job.jobId,
+    status: job.status,
+    stage: job.stage,
+    percent: job.percent,
+    stageLabel: job.stageLabel,
+    completedSteps: job.completedSteps,
+    totalSteps: job.totalSteps,
+    elapsedSec: Math.max(0, Math.round((Date.now() - job.startedAt) / 1000)),
+    compiled: job.status === 'completed' ? job.compiled : undefined,
+    error: job.status === 'failed' ? job.error : undefined,
+  });
+});
+
+// Server-to-server endpoint to re-synthesize audio for a single teacher-edited step
+app.post('/api/lms/resynthesize-step-audio', async (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const narration = typeof body.narration === 'string' ? body.narration.trim() : '';
+  if (!narration) {
+    res.status(400).json({ error: 'Field "narration" wajib diisi.' });
+    return;
+  }
+  try {
+    const audio = await resynthesizeSingleStepAudio(narration);
+    if (!audio) {
+      res.status(502).json({ error: 'Gagal menghasilkan audio TTS untuk langkah ini.' });
+      return;
+    }
+    res.json({ audio });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal menghasilkan audio TTS.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Server-to-server endpoint to delete orphan compiled audio files when modules/lessons are deleted or regenerated
+app.post('/api/lms/cleanup-compiled-audio', async (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const audioFiles = Array.isArray(body.audioFiles)
+    ? body.audioFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    : [];
+  if (audioFiles.length === 0) {
+    res.json({ ok: true, deletedCount: 0, deleted: [] });
+    return;
+  }
+  try {
+    const result = await deleteCompiledAudioFiles(audioFiles);
+    console.log(`[LMS:Cleanup] Deleted ${result.deleted.length} orphan compiled audio file(s).`);
+    res.json({ ok: true, deletedCount: result.deleted.length, deleted: result.deleted });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal membersihkan file audio.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Server-to-server endpoint: parse free-form teacher PDF/DOCX into structured LMS module draft (supports scanned PDF via Gemini Multimodal)
+app.post('/api/lms/parse-module-document', async (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const filename =
+    typeof body.filename === 'string' && body.filename.trim() ? body.filename.trim() : 'materi.pdf';
+  const extractedText = typeof body.extractedText === 'string' ? body.extractedText : undefined;
+  const pdfBase64 = typeof body.pdfBase64 === 'string' ? body.pdfBase64 : undefined;
+  const gradeLevelHint = typeof body.gradeLevelHint === 'string' ? body.gradeLevelHint : undefined;
+  const semesterHint = typeof body.semesterHint === 'string' ? body.semesterHint : undefined;
+  const aiDefaultModeHint =
+    typeof body.aiDefaultModeHint === 'string' ? body.aiDefaultModeHint : undefined;
+  const availableElements = Array.isArray(body.availableElements)
+    ? body.availableElements
+        .filter((e): e is { slug: string; name: string } => isRecord(e) && typeof e.slug === 'string')
+        .map((e) => ({ slug: e.slug, name: typeof e.name === 'string' ? e.name : e.slug }))
+    : undefined;
+
+  try {
+    const draft = await parseModuleDocumentWithAi({
+      filename,
+      extractedText,
+      pdfBase64,
+      gradeLevelHint,
+      semesterHint,
+      aiDefaultModeHint,
+      availableElements,
+    });
+    console.log(
+      `[LMS:DocParse] Parsed "${filename}" -> "${draft.title}" (${draft.lessons.length} sub-bab, multimodal=${draft.usedMultimodalPdf}, model=${draft.modelUsed})`
+    );
+    res.json({ ok: true, draft });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal memproses dokumen dengan AI.';
+    console.error('[LMS:DocParse] Error:', msg);
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Authenticated endpoint to record when student clicks "Buka Penjelasan" on a Socratic card
+app.post('/api/lms/socratic-revealed', (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const moduleSlug = typeof body.moduleSlug === 'string' ? body.moduleSlug.trim() : '';
+  const lessonId =
+    typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+      ? Number(body.lessonId) || null
+      : null;
+  const cardId = typeof body.cardId === 'string' && body.cardId.trim() ? body.cardId.trim() : 'socratic-card';
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : null;
+  const hintsUsed =
+    typeof body.hintsUsed === 'number' && Number.isFinite(body.hintsUsed)
+      ? Math.max(0, Math.floor(body.hintsUsed))
+      : 0;
+  const attemptCount =
+    typeof body.attemptCount === 'number' && Number.isFinite(body.attemptCount)
+      ? Math.max(1, Math.floor(body.attemptCount))
+      : 1;
+  const revealSummary =
+    typeof body.revealSummary === 'string' ? body.revealSummary.trim().slice(0, 500) : undefined;
+
+  if (moduleSlug) {
+    void emitLmsWebhookEvent({
+      eventType: 'socratic.evaluated',
+      studentId: user.id,
+      studentKey: user.studentKey,
+      moduleSlug,
+      lessonId,
+      ngajarinSessionId: sessionId,
+      payload: {
+        card_id: cardId,
+        verdict: 'stuck',
+        status: 'needs_review',
+        attempt_count: attemptCount,
+        hints_used: hintsUsed,
+        revealed: true,
+        takeaway: revealSummary,
+      },
+    });
+  }
+  res.json({ ok: true });
+});
+
+// Authenticated student endpoint for fast contextual Q&A / interruption during Compiled Module playback
+app.post('/api/lms/module-detour', async (req: Request, res: Response) => {
+  const user = authenticateRequest(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  const body = isRecord(req.body) ? req.body : {};
+  const moduleSlug = typeof body.moduleSlug === 'string' ? body.moduleSlug.trim() : '';
+  const lessonId =
+    typeof body.lessonId === 'number' || typeof body.lessonId === 'string'
+      ? body.lessonId
+      : undefined;
+  const studentMessage = typeof body.studentMessage === 'string' ? body.studentMessage.trim() : '';
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : null;
+  const currentStepIndex =
+    typeof body.currentStepIndex === 'number' && Number.isFinite(body.currentStepIndex)
+      ? Math.max(0, Math.floor(body.currentStepIndex))
+      : 0;
+  const totalSteps =
+    typeof body.totalSteps === 'number' && Number.isFinite(body.totalSteps)
+      ? Math.max(1, Math.floor(body.totalSteps))
+      : 1;
+  const stepsSummarySoFar = Array.isArray(body.stepsSummarySoFar)
+    ? body.stepsSummarySoFar.filter((s): s is string => typeof s === 'string').slice(-12)
+    : [];
+  const currentStepNarration =
+    typeof body.currentStepNarration === 'string' ? body.currentStepNarration.trim() : undefined;
+
+  if (!moduleSlug || !studentMessage) {
+    res.status(400).json({ error: 'moduleSlug dan studentMessage wajib diisi.' });
+    return;
+  }
+
+  const brief = await fetchLmsModuleBrief(moduleSlug, {
+    studentKey: user.studentKey,
+    lessonId,
+  });
+  if (!brief) {
+    res.status(404).json({ error: 'Konteks modul LMS tidak ditemukan.' });
+    return;
+  }
+
+  const boardSelection = isRecord(body.boardSelection)
+    ? {
+        itemId: typeof body.boardSelection.itemId === 'string' ? body.boardSelection.itemId : undefined,
+        label: typeof body.boardSelection.label === 'string' ? body.boardSelection.label : undefined,
+        detailText:
+          typeof body.boardSelection.detailText === 'string' ? body.boardSelection.detailText : undefined,
+        action:
+          body.boardSelection.action === 'repeat' || body.boardSelection.action === 'point'
+            ? (body.boardSelection.action as 'repeat' | 'point')
+            : ('explain' as const),
+      }
+    : undefined;
+
+  const recentDetourTurns = Array.isArray(body.recentDetourTurns)
+    ? body.recentDetourTurns
+        .filter(
+          (t): t is { role: 'student' | 'tutor'; text: string } =>
+            isRecord(t) &&
+            (t.role === 'student' || t.role === 'tutor') &&
+            typeof t.text === 'string' &&
+            t.text.trim().length > 0
+        )
+        .slice(-6)
+    : [];
+
+  try {
+    const result = await evaluateModuleDetour({
+      brief,
+      studentMessage,
+      currentStepIndex,
+      totalSteps,
+      stepsSummarySoFar,
+      currentStepNarration,
+      boardSelection,
+      recentDetourTurns,
+    });
+
+    if (sessionId) {
+      appendSessionMessage(sessionId, user.id, {
+        role: 'student',
+        kind: 'text',
+        content: studentMessage,
+        meta: { detourStepIndex: currentStepIndex },
+      });
+      appendSessionMessage(sessionId, user.id, {
+        role: 'tutor',
+        kind: 'text',
+        content: result.replyNarration,
+        meta: { detourIntent: result.intent },
+      });
+    }
+
+    if (result.shouldLogStruggle) {
+      void emitLmsWebhookEvent({
+        eventType: 'student.interruption',
+        studentId: user.id,
+        studentKey: user.studentKey,
+        moduleId: brief.module.id,
+        moduleSlug: brief.module.slug,
+        lessonId: brief.active_lesson?.id ?? (lessonId ? Number(lessonId) : null),
+        ngajarinSessionId: sessionId,
+        payload: {
+          topic: result.struggleTopic || boardSelection?.label || 'Pertanyaan Selaan Siswa',
+          student_question: studentMessage,
+          tutor_answer: result.replyNarration,
+          matched_misconception: result.matchedMisconception,
+        },
+      });
+    }
+
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal memproses pertanyaan selaan.';
+    console.error('[ModuleDetour] Error:', msg);
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Server-to-server endpoint for Laravel LMS teacher dashboard
+app.get('/api/lms/students/:studentId/summary', (req: Request, res: Response) => {
+  if (!verifyLmsApiKey(req)) {
+    res.status(401).json({ error: 'X-LMS-API-Key tidak valid.' });
+    return;
+  }
+  const studentId = String(req.params.studentId || '').trim();
+  if (!studentId) {
+    res.status(400).json({ error: 'studentId wajib diisi.' });
+    return;
+  }
+  res.json(getStudentProgressSummary(studentId));
+});
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 wss.on('error', (err) => {
@@ -1327,6 +2317,13 @@ function sendToClient(ws: WebSocket, payload: ServerToClientMessage): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sanitizeLiveTranscriptText(raw: string): string {
+  return raw
+    .replace(/(?:call|response):[a-z_]+\{[^}]*\}\s*/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function parseClientMessage(raw: RawData): ClientToServerMessage | null {
@@ -1395,7 +2392,37 @@ wss.on('connection', (ws: WebSocket) => {
   let activeModel = DEFAULT_LIVE_MODEL;
   let activeVoice = DEFAULT_VOICE_NAME;
 
+  let isNgajarinLivePreset = false;
+  let liveSessionApiKey = '';
+  let liveUserTranscriptBuf = '';
+  let liveAiTranscriptBuf = '';
+  let pendingToolExecutions = 0;
+  let authenticatedLiveUser: AuthenticatedStudentUser | null = null;
+  let activeChatSessionId: string | null = null;
+  let activeModuleBrief: LmsModuleBrief | null = null;
+  let activeLaunchMode: LmsLaunchMode = 'free_tutor';
+  let activeTeachingStyle: LiveTeachingStyle = 'socratic';
+  let sessionStartedWebhookSent = false;
+  let lastSavedTextTurnAt = 0;
+
   const closeLiveSession = (notifyClient = false, reason?: string): void => {
+    if (sessionStartedWebhookSent && authenticatedLiveUser) {
+      sessionStartedWebhookSent = false;
+      void emitLmsWebhookEvent({
+        eventType: 'session.ended',
+        studentId: authenticatedLiveUser.id,
+        studentKey: authenticatedLiveUser.studentKey,
+        moduleId: activeModuleBrief?.module.id ?? null,
+        moduleSlug: activeModuleBrief?.module.slug ?? null,
+        lessonId: activeModuleBrief?.active_lesson?.id ?? null,
+        ngajarinSessionId: activeChatSessionId,
+        payload: {
+          reason: reason || 'closed',
+          teaching_style: activeTeachingStyle,
+          launch_mode: activeLaunchMode,
+        },
+      });
+    }
     if (liveSession) {
       isSessionClosing = true;
       try {
@@ -1410,12 +2437,6 @@ wss.on('connection', (ws: WebSocket) => {
       sendToClient(ws, { type: 'session_closed', reason });
     }
   };
-
-  let isNgajarinLivePreset = false;
-  let liveSessionApiKey = '';
-  let liveUserTranscriptBuf = '';
-  let liveAiTranscriptBuf = '';
-  let pendingToolExecutions = 0;
 
   const handleGeminiMessage = (message: LiveServerMessage): void => {
     if (message.setupComplete) {
@@ -1454,14 +2475,28 @@ wss.on('connection', (ws: WebSocket) => {
               const result = await executeLiveBoardTool(
                 liveSessionApiKey || getPrimaryApiKey(),
                 call.name,
-                call.args
+                call.args,
+                {
+                  user: authenticatedLiveUser,
+                  sessionId: activeChatSessionId,
+                  moduleBrief: activeModuleBrief,
+                  launchMode: activeLaunchMode,
+                  onModuleBriefUpdated: (nextBrief) => {
+                    activeModuleBrief = nextBrief;
+                    if (authenticatedLiveUser && activeChatSessionId && nextBrief.active_lesson) {
+                      updateSessionForUser(activeChatSessionId, authenticatedLiveUser.id, {
+                        lmsLessonId: String(nextBrief.active_lesson.id),
+                      });
+                    }
+                  },
+                }
               );
               if (result.boardAction) {
                 sendToClient(ws, { type: 'board_action', action: result.boardAction });
                 if (result.boardAction.kind === 'update_socratic_card') {
                   recordLearningLog({
                     type: 'socratic_evaluation',
-                    topic: 'Mode Live Guided Socratic',
+                    topic: activeModuleBrief?.module.title || 'Mode Live Guided Socratic',
                     studentInput: result.boardAction.studentAnswer,
                     aiResponse: `${result.boardAction.feedback}${
                       result.boardAction.probingQuestion ? ` | ${result.boardAction.probingQuestion}` : ''
@@ -1473,6 +2508,49 @@ wss.on('connection', (ws: WebSocket) => {
                       verdict: result.boardAction.verdict,
                       status: result.boardAction.status,
                     },
+                  });
+                  if (authenticatedLiveUser) {
+                    void emitLmsWebhookEvent({
+                      eventType: 'socratic.evaluated',
+                      studentId: authenticatedLiveUser.id,
+                      studentKey: authenticatedLiveUser.studentKey,
+                      moduleId: activeModuleBrief?.module.id ?? null,
+                      moduleSlug: activeModuleBrief?.module.slug ?? null,
+                      lessonId: activeModuleBrief?.active_lesson?.id ?? null,
+                      ngajarinSessionId: activeChatSessionId,
+                      payload: {
+                        card_id: result.boardAction.cardId,
+                        student_question: result.boardAction.studentAnswer,
+                        tutor_answer: result.boardAction.feedback,
+                        verdict: result.boardAction.verdict,
+                        status: result.boardAction.status,
+                        takeaway: result.boardAction.takeaway,
+                      },
+                    });
+                  }
+                  if (authenticatedLiveUser && activeChatSessionId) {
+                    appendSessionMessage(activeChatSessionId, authenticatedLiveUser.id, {
+                      role: 'tutor',
+                      kind: 'socratic_eval',
+                      content: `[Uji Logika: ${result.boardAction.status}] ${result.boardAction.feedback}`,
+                      meta: {
+                        cardId: result.boardAction.cardId,
+                        verdict: result.boardAction.verdict,
+                        status: result.boardAction.status,
+                      },
+                    });
+                  }
+                } else if (
+                  result.boardAction.kind === 'write_board_note' &&
+                  result.boardAction.style === 'title' &&
+                  authenticatedLiveUser &&
+                  activeChatSessionId
+                ) {
+                  appendSessionMessage(activeChatSessionId, authenticatedLiveUser.id, {
+                    role: 'system',
+                    kind: 'board_action',
+                    content: result.boardAction.text,
+                    meta: { style: 'title', id: result.boardAction.id },
                   });
                 }
               }
@@ -1555,15 +2633,46 @@ wss.on('connection', (ws: WebSocket) => {
     }
 
     if (content.turnComplete) {
-      if (isNgajarinLivePreset && (liveUserTranscriptBuf.trim() || liveAiTranscriptBuf.trim())) {
+      const cleanUser = sanitizeLiveTranscriptText(liveUserTranscriptBuf);
+      const cleanAi = sanitizeLiveTranscriptText(liveAiTranscriptBuf);
+      if (isNgajarinLivePreset && (cleanUser || cleanAi)) {
         recordLearningLog({
           type: 'voice_or_followup_chat',
           topic: 'Mode Live Kak Arin',
-          studentInput: liveUserTranscriptBuf.trim() || undefined,
-          aiResponse: liveAiTranscriptBuf.trim() || undefined,
+          studentInput: cleanUser || undefined,
+          aiResponse: cleanAi || undefined,
           modelUsed: activeModel,
-          meta: { mode: 'live_duplex' },
+          meta: {
+            mode: 'live_duplex',
+            userId: authenticatedLiveUser?.id,
+            sessionId: activeChatSessionId ?? undefined,
+          },
         });
+        if (authenticatedLiveUser && activeChatSessionId) {
+          // Avoid duplicating if student just sent an explicit text message < 3s ago
+          if (cleanUser && Date.now() - lastSavedTextTurnAt > 3000) {
+            appendSessionMessage(activeChatSessionId, authenticatedLiveUser.id, {
+              role: 'student',
+              kind: 'voice',
+              content: cleanUser,
+            });
+          }
+          if (cleanAi) {
+            appendSessionMessage(activeChatSessionId, authenticatedLiveUser.id, {
+              role: 'tutor',
+              kind: 'voice',
+              content: cleanAi,
+            });
+          }
+          const refreshed = getSessionDetailForUser(activeChatSessionId, authenticatedLiveUser.id);
+          if (refreshed) {
+            sendToClient(ws, {
+              type: 'session_synced',
+              sessionId: refreshed.id,
+              title: refreshed.title,
+            });
+          }
+        }
         liveUserTranscriptBuf = '';
         liveAiTranscriptBuf = '';
       }
@@ -1591,15 +2700,87 @@ wss.on('connection', (ws: WebSocket) => {
     isNgajarinLivePreset = configPayload?.preset === 'ngajarin_live';
     const liveTeachingStyle: LiveTeachingStyle =
       configPayload?.teachingStyle === 'direct' ? 'direct' : 'socratic';
+    activeTeachingStyle = liveTeachingStyle;
+
+    // Authenticate student & load existing chat session context for seamless Live resumption!
+    authenticatedLiveUser = verifySessionToken(configPayload?.sessionToken);
+    activeChatSessionId = null;
+    activeModuleBrief = null;
+    activeLaunchMode =
+      configPayload?.launchMode === 'module_guided' || configPayload?.launchMode === 'lesson_qa'
+        ? configPayload.launchMode
+        : 'free_tutor';
+
+    let resumedSessionDetail = null;
+    if (authenticatedLiveUser) {
+      upsertUser(authenticatedLiveUser);
+      const requestedSid = configPayload?.sessionId?.trim();
+      if (requestedSid) {
+        const owned = getSessionDetailForUser(requestedSid, authenticatedLiveUser.id);
+        if (owned) {
+          activeChatSessionId = owned.id;
+          resumedSessionDetail = owned;
+        }
+      }
+    }
+
+    const effectiveModuleSlug =
+      configPayload?.moduleSlug?.trim() || resumedSessionDetail?.lmsModuleSlug || '';
+    const effectiveLessonId =
+      configPayload?.lessonId?.trim() || resumedSessionDetail?.lmsLessonId || undefined;
+    if (effectiveModuleSlug && activeLaunchMode === 'free_tutor') {
+      activeLaunchMode =
+        resumedSessionDetail?.launchMode && resumedSessionDetail.launchMode !== 'free_tutor'
+          ? resumedSessionDetail.launchMode
+          : 'module_guided';
+    }
+
+    if (isNgajarinLivePreset && effectiveModuleSlug) {
+      activeModuleBrief = await fetchLmsModuleBrief(effectiveModuleSlug, {
+        studentKey: authenticatedLiveUser?.studentKey,
+        lessonId: effectiveLessonId,
+      });
+    }
+
+    const modulePromptBlock =
+      isNgajarinLivePreset && activeModuleBrief
+        ? buildModuleCurriculumPromptBlock(activeModuleBrief, activeLaunchMode)
+        : '';
+
+    const resumePromptBlock = isNgajarinLivePreset
+      ? buildLiveResumePromptBlock(authenticatedLiveUser, resumedSessionDetail)
+      : '';
+
     activeVoice = isNgajarinLivePreset
       ? LIVE_TUTOR_VOICE_NAME
       : configPayload?.voiceName?.trim() || DEFAULT_VOICE_NAME;
     const systemInstructionText = isNgajarinLivePreset
-      ? `${buildLiveTutorSystemPrompt(liveTeachingStyle)}${getActiveLearnedRulesPromptBlock('tutor')}`
+      ? `${buildLiveTutorSystemPrompt(liveTeachingStyle)}${getActiveLearnedRulesPromptBlock('tutor')}${modulePromptBlock}${resumePromptBlock}`
       : configPayload?.systemInstruction?.trim() || TUTOR_SYSTEM_PROMPT;
     const toolsToAttach = isNgajarinLivePreset
-      ? LIVE_WHITEBOARD_TOOLS
+      ? activeModuleBrief
+        ? [...LIVE_WHITEBOARD_TOOLS, ...LIVE_LMS_MODULE_TOOLS]
+        : LIVE_WHITEBOARD_TOOLS
       : configPayload?.tools;
+
+    if (isNgajarinLivePreset && authenticatedLiveUser && activeModuleBrief) {
+      sessionStartedWebhookSent = true;
+      void emitLmsWebhookEvent({
+        eventType: 'session.started',
+        studentId: authenticatedLiveUser.id,
+        studentKey: authenticatedLiveUser.studentKey,
+        moduleId: activeModuleBrief.module.id,
+        moduleSlug: activeModuleBrief.module.slug,
+        lessonId: activeModuleBrief.active_lesson?.id ?? null,
+        ngajarinSessionId: activeChatSessionId,
+        payload: {
+          module_title: activeModuleBrief.module.title,
+          lesson_title: activeModuleBrief.active_lesson?.title,
+          launch_mode: activeLaunchMode,
+          teaching_style: liveTeachingStyle,
+        },
+      });
+    }
 
     const liveConfig: LiveConnectConfig = {
       responseModalities: [Modality.AUDIO],
@@ -1732,11 +2913,25 @@ wss.on('connection', (ws: WebSocket) => {
       case 'text':
         if (!liveSession || !msg.text.trim()) return;
         try {
+          const textClean = msg.text.trim();
+          if (
+            authenticatedLiveUser &&
+            activeChatSessionId &&
+            !textClean.startsWith('[SISTEM_GAYA_MENGAJAR]') &&
+            !textClean.startsWith('[MURATTAL_SELESAI]')
+          ) {
+            lastSavedTextTurnAt = Date.now();
+            appendSessionMessage(activeChatSessionId, authenticatedLiveUser.id, {
+              role: 'student',
+              kind: 'text',
+              content: textClean,
+            });
+          }
           liveSession.sendClientContent({
             turns: [
               {
                 role: 'user',
-                parts: [{ text: msg.text.trim() }],
+                parts: [{ text: textClean }],
               },
             ],
             turnComplete: true,

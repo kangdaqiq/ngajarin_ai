@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { AlertCircle, BookOpen, Play, Square, Volume2 } from 'lucide-react';
+import { AlertCircle, BookOpen, Play, Sparkles, Square, Volume2 } from 'lucide-react';
 import type { QuranAyahCanvasItem } from '../types/lesson';
+import { matchesTajwidQuery, prepareAyahTajwidDisplay } from '../utils/quranTajwidMarkup';
 import { VoiceEqualizer } from './VoiceEqualizer';
 
 export const QURAN_QARI_LIST = [
@@ -15,6 +16,7 @@ export const QURAN_QARI_LIST = [
 interface QuranAyahCardProps {
   item: QuranAyahCanvasItem;
   activeRecitingKey: string | null;
+  activeHighlight?: { label?: string; matchText?: string } | null;
   onPlayAyah: (cardId: string, ayahNumber: number) => void;
   onPlayAllAyahs: (cardId: string) => void;
   onStopAudio: () => void;
@@ -24,6 +26,7 @@ interface QuranAyahCardProps {
 export function QuranAyahCard({
   item,
   activeRecitingKey,
+  activeHighlight,
   onPlayAyah,
   onPlayAllAyahs,
   onStopAudio,
@@ -32,8 +35,11 @@ export function QuranAyahCard({
   const [showLatin, setShowLatin] = useState(true);
   const [showTranslation, setShowTranslation] = useState(true);
   const [showTajwid, setShowTajwid] = useState(true);
+  const [hoveredTajwidKey, setHoveredTajwidKey] = useState<string | null>(null);
   const hasTajwid = Boolean(item.tajwidHighlights && item.tajwidHighlights.length > 0);
   const hasMufrodat = Boolean(item.mufrodat && item.mufrodat.length > 0);
+  const isTutorFocused = Boolean(activeHighlight);
+  const effectiveShowTajwid = showTajwid || isTutorFocused;
 
   const isThisCardReciting = Boolean(
     activeRecitingKey && activeRecitingKey.startsWith(`${item.id}:`)
@@ -46,7 +52,7 @@ export function QuranAyahCard({
   return (
     <section
       data-board-item-id={item.id}
-      className="solvely-quran-card"
+      className={`solvely-quran-card ${isTutorFocused ? 'is-tajwid-focused' : ''}`}
       style={{
         left: `${item.x}px`,
         top: `${item.y}px`,
@@ -125,6 +131,13 @@ export function QuranAyahCard({
         </div>
       </header>
 
+      {isTutorFocused && activeHighlight?.label && (
+        <div className="solvely-quran-focus-banner">
+          <Sparkles size={13} />
+          <span>{activeHighlight.label}</span>
+        </div>
+      )}
+
       {item.status === 'loading' && (
         <div className="solvely-quran-loading">
           <Volume2 size={16} className="solvely-spin-soft" />
@@ -173,36 +186,124 @@ export function QuranAyahCard({
                   </button>
                 </div>
 
-                <p className="solvely-quran-arabic" dir="rtl" lang="ar">
-                  {ayah.arabic}
-                </p>
-
-                {showLatin && ayah.latin && <p className="solvely-quran-latin">{ayah.latin}</p>}
-                {showTranslation && ayah.translation && (
-                  <p className="solvely-quran-translation">
-                    <strong>Artinya:</strong> “{ayah.translation}”
-                  </p>
-                )}
-
-                {showTajwid && hasTajwid && (() => {
-                  const ayahTajwid = (item.tajwidHighlights ?? []).filter(
+                {(() => {
+                  const rawAyahTajwid = (item.tajwidHighlights ?? []).filter(
                     (t) => t.ayahNumber === ayah.number || (item.ayahs.length === 1 && !t.ayahNumber)
                   );
-                  if (ayahTajwid.length === 0) return null;
+                  const hoveredForThisAyah =
+                    hoveredTajwidKey && hoveredTajwidKey.startsWith(`${ayah.number}:`)
+                      ? Number(hoveredTajwidKey.split(':')[1])
+                      : null;
+                  const focusQuery = activeHighlight?.matchText || activeHighlight?.label;
+                  const preliminaryMatches = isTutorFocused
+                    ? rawAyahTajwid.map((t) => matchesTajwidQuery(t, focusQuery))
+                    : [];
+                  const hasTajwidMatch = preliminaryMatches.some(Boolean);
+                  const customFocusSnippet =
+                    isTutorFocused && !hasTajwidMatch ? activeHighlight?.matchText : null;
+                  const {
+                    ordered,
+                    segments: rawSegments,
+                    hasCustomFocusMatch,
+                  } = prepareAyahTajwidDisplay(
+                    ayah.arabic,
+                    rawAyahTajwid,
+                    hoveredForThisAyah,
+                    customFocusSnippet
+                  );
+                  const specificMatches = isTutorFocused
+                    ? ordered.map((entry) => matchesTajwidQuery(entry.highlight, focusQuery))
+                    : [];
+                  const hasSpecificMatch = specificMatches.some(Boolean);
+                  const isRuleFocused = (orderedIdx: number) => {
+                    const key = `${ayah.number}:${orderedIdx}`;
+                    if (hoveredTajwidKey === key) return true;
+                    if (!isTutorFocused || hasCustomFocusMatch) return false;
+                    return hasSpecificMatch ? Boolean(specificMatches[orderedIdx]) : true;
+                  };
+                  const segments =
+                    (effectiveShowTajwid && ordered.length > 0) || hasCustomFocusMatch
+                      ? rawSegments
+                      : [{ text: ayah.arabic }];
+
                   return (
-                    <div className="solvely-tajwid-list" aria-label={`Hukum tajwid ayat ${ayah.number}`}>
-                      {ayahTajwid.map((t, idx) => (
-                        <div key={idx} className={`solvely-tajwid-item is-cat-${t.category}`}>
-                          <span className="solvely-tajwid-arabic" dir="rtl" lang="ar">
-                            {t.arabicSnippet}
-                          </span>
-                          <span className="solvely-tajwid-rule">{t.ruleName}</span>
-                          {t.explanation && (
-                            <span className="solvely-tajwid-exp">{t.explanation}</span>
-                          )}
+                    <>
+                      <p className="solvely-quran-arabic" dir="rtl" lang="ar" translate="no">
+                        {segments.map((seg, sIdx) => {
+                          if (seg.isCustomFocus) {
+                            return (
+                              <span
+                                key={sIdx}
+                                className="solvely-tajwid-inline is-custom-focus is-focused"
+                                title={activeHighlight?.label || 'Fokus Ayat'}
+                              >
+                                {seg.text}
+                              </span>
+                            );
+                          }
+                          if (!seg.highlight || seg.orderedIndex === undefined) {
+                            return <span key={sIdx}>{seg.text}</span>;
+                          }
+                          const key = `${ayah.number}:${seg.orderedIndex}`;
+                          const focused = isRuleFocused(seg.orderedIndex);
+                          return (
+                            <span
+                              key={sIdx}
+                              className={`solvely-tajwid-inline is-cat-${seg.highlight.category} ${
+                                focused ? 'is-focused' : ''
+                              }`}
+                              title={`${seg.highlight.ruleName}${
+                                seg.highlight.explanation ? ` — ${seg.highlight.explanation}` : ''
+                              }`}
+                              onMouseEnter={() => setHoveredTajwidKey(key)}
+                              onMouseLeave={() =>
+                                setHoveredTajwidKey((cur) => (cur === key ? null : cur))
+                              }
+                            >
+                              {seg.text}
+                            </span>
+                          );
+                        })}
+                      </p>
+
+                      {showLatin && ayah.latin && <p className="solvely-quran-latin">{ayah.latin}</p>}
+                      {showTranslation && ayah.translation && (
+                        <p className="solvely-quran-translation">
+                          <strong>Artinya:</strong> “{ayah.translation}”
+                        </p>
+                      )}
+
+                      {effectiveShowTajwid && ordered.length > 0 && (
+                        <div className="solvely-tajwid-list" aria-label={`Hukum tajwid ayat ${ayah.number}`}>
+                          {ordered.map((entry) => {
+                            const t = entry.highlight;
+                            const idx = entry.orderedIndex;
+                            const key = `${ayah.number}:${idx}`;
+                            const focused = isRuleFocused(idx);
+                            return (
+                              <div
+                                key={idx}
+                                className={`solvely-tajwid-item is-cat-${t.category} ${
+                                  focused ? 'is-focused' : ''
+                                }`}
+                                onMouseEnter={() => setHoveredTajwidKey(key)}
+                                onMouseLeave={() =>
+                                  setHoveredTajwidKey((cur) => (cur === key ? null : cur))
+                                }
+                              >
+                                <span className="solvely-tajwid-arabic" dir="rtl" lang="ar" translate="no">
+                                  {t.arabicSnippet}
+                                </span>
+                                <span className="solvely-tajwid-rule">{t.ruleName}</span>
+                                {t.explanation && (
+                                  <span className="solvely-tajwid-exp">{t.explanation}</span>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
-                      ))}
-                    </div>
+                      )}
+                    </>
                   );
                 })()}
               </div>
@@ -217,7 +318,7 @@ export function QuranAyahCard({
           <div className="solvely-mufrodat-grid">
             {(item.mufrodat ?? []).map((m, idx) => (
               <div key={idx} className="solvely-mufrodat-chip">
-                <span className="solvely-mufrodat-ar" dir="rtl" lang="ar">
+                <span className="solvely-mufrodat-ar" dir="rtl" lang="ar" translate="no">
                   {m.arabic}
                 </span>
                 <span className="solvely-mufrodat-meta">

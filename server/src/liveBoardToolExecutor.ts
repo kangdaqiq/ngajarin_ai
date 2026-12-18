@@ -1,5 +1,14 @@
 import { resolveEducationalDiagram } from './diagramResolver.js';
 import type { DiagramPartAnchor } from './diagramVisionGrounder.js';
+import type { AuthenticatedStudentUser, LmsLaunchMode } from './auth/lmsAuth.js';
+import {
+  buildClientModuleSummary,
+  fetchLmsModuleBrief,
+  invalidateModuleBriefCache,
+  type ClientModuleContextSummary,
+  type LmsModuleBrief,
+} from './lmsModuleContext.js';
+import { emitLmsWebhookEvent } from './lmsWebhookClient.js';
 import { renderLatexToSvgCard } from './mathRenderer.js';
 import { fetchQuranAyahRange, type QuranAyahItem } from './quranService.js';
 import {
@@ -41,6 +50,12 @@ export type LiveBoardActionPayload =
         latin?: string;
         meaning: string;
       }>;
+      autoRecite?: boolean;
+    }
+  | {
+      kind: 'play_quran_audio';
+      cardId?: string;
+      ayahNumber?: number;
     }
   | {
       kind: 'draw_table';
@@ -99,7 +114,41 @@ export type LiveBoardActionPayload =
   | {
       kind: 'clear_board';
       reason?: string;
+    }
+  | {
+      kind: 'module_lesson_completed';
+      moduleId: string;
+      moduleSlug: string;
+      lessonId: number;
+      lessonTitle: string;
+      masterySummary: string;
+      progressPercent?: number;
+      completedLessonIds?: number[];
+      nextLessonId?: number | null;
+      nextLessonTitle?: string;
+    }
+  | {
+      kind: 'module_lesson_switched';
+      moduleId: string;
+      moduleSlug: string;
+      lessonId: number;
+      lessonTitle: string;
+      orderIndex: number;
+      moduleContext: ClientModuleContextSummary;
+    }
+  | {
+      kind: 'student_struggle_logged';
+      lessonId: number;
+      topic: string;
     };
+
+export interface LiveToolExecutionContext {
+  user?: AuthenticatedStudentUser | null;
+  sessionId?: string | null;
+  moduleBrief?: LmsModuleBrief | null;
+  launchMode?: LmsLaunchMode;
+  onModuleBriefUpdated?: (nextBrief: LmsModuleBrief) => void;
+}
 
 export interface LiveToolExecutionOutput {
   boardAction?: LiveBoardActionPayload;
@@ -118,7 +167,8 @@ function isRec(v: unknown): v is Record<string, unknown> {
 export async function executeLiveBoardTool(
   apiKey: string,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  context?: LiveToolExecutionContext
 ): Promise<LiveToolExecutionOutput> {
   const autoId = (prefix: string) =>
     typeof args.id === 'string' && args.id.trim()
@@ -192,6 +242,7 @@ export async function executeLiveBoardTool(
             ? args.highlightNote.trim()
             : undefined;
 
+        const autoRecite = args.autoRecite !== false;
         const id = autoId('live-quran');
         const translationsSummary = range.ayahs
           .map((a) => `Ayat ${a.number}: "${a.translation}"`)
@@ -213,6 +264,7 @@ export async function executeLiveBoardTool(
             highlightNote,
             tajwidHighlights: verifiedHighlights.length > 0 ? verifiedHighlights : undefined,
             mufrodat: mufrodat && mufrodat.length > 0 ? mufrodat : undefined,
+            autoRecite,
           },
           toolResponse: {
             ok: true,
@@ -220,8 +272,33 @@ export async function executeLiveBoardTool(
             surah: `QS. ${range.surahNameLatin} (${range.surahNumber})`,
             translations: translationsSummary,
             verifiedTajwidGroundTruth: groundTruth,
-            instruction:
-              'Kartu ayat resmi Kemenag & badge Tajwid terverifikasi sudah tampil di papan. Jelaskan isi/tajwidnya WAJIB 100% mengikuti verifiedTajwidGroundTruth di atas (DILARANG mengarang hukum/huruf di luar daftar itu!). Beri tahu siswa bahwa ia bisa klik tombol Dengar di kartu ayat untuk mendengar murattal Qari.',
+            autoReciteQueued: autoRecite,
+            instruction: autoRecite
+              ? `Kartu QS. ${range.surahNameLatin} resmi Kemenag sudah tampil di papan (id="${id}") dan audio Murattal Qari akan DIPUTAR OTOMATIS tepat setelah kalimat pengantarmu selesai! Ucapkan 1–2 kalimat pengantar singkat saja ("Yuk kita dengarkan lantunan ayatnya dulu ya!") lalu BERHENTI berbicara — tunggu sinyal [MURATTAL_SELESAI] baru bahas makna/tajwidnya! Wajib 100% mengikuti verifiedTajwidGroundTruth.`
+              : `Kartu QS. ${range.surahNameLatin} resmi Kemenag sudah tampil di papan (id="${id}"). Jelaskan isi/tajwidnya WAJIB 100% mengikuti verifiedTajwidGroundTruth di atas.`,
+          },
+        };
+      }
+
+      case 'play_quran_audio': {
+        const cardId =
+          typeof args.cardId === 'string' && args.cardId.trim() ? args.cardId.trim() : undefined;
+        const rawAyah = args.ayahNumber !== undefined ? Number(args.ayahNumber) : undefined;
+        const ayahNumber =
+          rawAyah !== undefined && Number.isFinite(rawAyah) && rawAyah >= 1
+            ? Math.round(rawAyah)
+            : undefined;
+        return {
+          boardAction: {
+            kind: 'play_quran_audio',
+            cardId,
+            ayahNumber,
+          },
+          toolResponse: {
+            ok: true,
+            cardId: cardId || 'latest',
+            ayahNumber: ayahNumber ?? 'all',
+            instruction: `Pemutaran Murattal Qari (${ayahNumber ? `ayat ${ayahNumber}` : 'semua ayat di kartu'}) sudah diantrekan otomatis. Ucapkan pengantar singkat 1 kalimat saja lalu BERHENTI berbicara agar Qari mulai melantunkan ayatnya, dan tunggu sinyal [MURATTAL_SELESAI]!`,
           },
         };
       }
@@ -461,6 +538,235 @@ export async function executeLiveBoardTool(
         return {
           boardAction: { kind: 'clear_board', reason },
           toolResponse: { ok: true, message: 'Papan tulis sudah dibersihkan.' },
+        };
+      }
+
+      case 'complete_module_lesson': {
+        const brief = context?.moduleBrief;
+        if (!brief) {
+          return {
+            toolResponse: {
+              ok: false,
+              error: 'Sesi ini tidak terhubung dengan modul LMS aktif.',
+            },
+          };
+        }
+        const requestedId = Number(args.lessonId);
+        const lessonId =
+          Number.isFinite(requestedId) && requestedId > 0
+            ? Math.round(requestedId)
+            : brief.active_lesson?.id ?? 0;
+        const outlineItem = brief.outline.find((o) => o.id === lessonId);
+        const lessonTitle = outlineItem?.title || brief.active_lesson?.title || `Sub-bab #${lessonId}`;
+        const masterySummary =
+          typeof args.masterySummary === 'string' && args.masterySummary.trim()
+            ? args.masterySummary.trim()
+            : `Siswa telah memahami inti materi ${lessonTitle}.`;
+        const rawScore = args.masteryScore !== undefined ? Number(args.masteryScore) : undefined;
+        const masteryScore =
+          rawScore !== undefined && Number.isFinite(rawScore)
+            ? Math.max(0, Math.min(100, Math.round(rawScore)))
+            : 100;
+
+        let progressPercent = brief.student_context.progress_percent;
+        let completedLessonIds = Array.from(
+          new Set([...(brief.student_context.completed_lesson_ids ?? []), lessonId])
+        );
+
+        if (context?.user) {
+          const webhookRes = await emitLmsWebhookEvent({
+            eventType: 'lesson.mastered',
+            studentId: context.user.id,
+            studentKey: context.user.studentKey,
+            moduleId: brief.module.id,
+            moduleSlug: brief.module.slug,
+            lessonId,
+            ngajarinSessionId: context.sessionId ?? null,
+            payload: {
+              lesson_title: lessonTitle,
+              mastery_summary: masterySummary,
+              mastery_score: masteryScore,
+            },
+          });
+          if (webhookRes.ok) {
+            if (typeof webhookRes.progressPercent === 'number') {
+              progressPercent = webhookRes.progressPercent;
+            }
+            if (webhookRes.completedLessonIds) {
+              completedLessonIds = webhookRes.completedLessonIds;
+            }
+          } else {
+            const total = Math.max(1, brief.outline.length);
+            progressPercent = Math.min(100, Math.round((completedLessonIds.length / total) * 100));
+          }
+          invalidateModuleBriefCache(brief.module.slug, context.user.studentKey);
+        }
+
+        // Update in-memory brief outline completion state
+        const nextBrief: LmsModuleBrief = {
+          ...brief,
+          student_context: {
+            ...brief.student_context,
+            progress_percent: progressPercent,
+            completed_lesson_ids: completedLessonIds,
+          },
+          outline: brief.outline.map((item) =>
+            completedLessonIds.includes(item.id) ? { ...item, completed: true } : item
+          ),
+        };
+        context?.onModuleBriefUpdated?.(nextBrief);
+
+        const currentOrder = outlineItem?.order_index ?? brief.active_lesson?.order_index ?? 0;
+        const nextLesson = nextBrief.outline.find(
+          (o) => o.order_index > currentOrder && !o.completed
+        ) ?? nextBrief.outline.find((o) => o.order_index > currentOrder);
+
+        return {
+          boardAction: {
+            kind: 'module_lesson_completed',
+            moduleId: String(brief.module.id),
+            moduleSlug: brief.module.slug,
+            lessonId,
+            lessonTitle,
+            masterySummary,
+            progressPercent,
+            completedLessonIds,
+            nextLessonId: nextLesson?.id ?? null,
+            nextLessonTitle: nextLesson?.title,
+          },
+          toolResponse: {
+            ok: true,
+            lessonId,
+            lessonTitle,
+            progressPercent,
+            nextLesson: nextLesson
+              ? { id: nextLesson.id, orderIndex: nextLesson.order_index, title: nextLesson.title }
+              : null,
+            instruction: nextLesson
+              ? `Sub-bab "${lessonTitle}" sudah ditandai SELESAI di LMS (progres modul kini ${progressPercent}%). Apresiasi siswa dengan hangat, lalu tawarkan untuk langsung lanjut ke Sub-bab ${nextLesson.order_index}: "${nextLesson.title}" (jika siswa setuju, panggil switch_module_lesson(lessonId=${nextLesson.id})).`
+              : `Alhamdulillah! Sub-bab "${lessonTitle}" dan seluruh modul "${brief.module.title}" kini tuntas (${progressPercent}%) di LMS! Berikan apresiasi penutup yang menyemangati.`,
+          },
+        };
+      }
+
+      case 'switch_module_lesson': {
+        const brief = context?.moduleBrief;
+        if (!brief) {
+          return {
+            toolResponse: {
+              ok: false,
+              error: 'Sesi ini tidak terhubung dengan modul LMS aktif.',
+            },
+          };
+        }
+        const targetId = Math.round(Number(args.lessonId));
+        if (!Number.isFinite(targetId) || targetId <= 0) {
+          return { toolResponse: { ok: false, error: 'lessonId tujuan tidak valid.' } };
+        }
+
+        const refreshed = await fetchLmsModuleBrief(brief.module.slug, {
+          studentKey: context?.user?.studentKey,
+          lessonId: targetId,
+          forceRefresh: true,
+        });
+        if (!refreshed || !refreshed.active_lesson) {
+          return {
+            toolResponse: {
+              ok: false,
+              error: `Sub-bab lessonId=${targetId} tidak ditemukan di LMS.`,
+            },
+          };
+        }
+
+        context?.onModuleBriefUpdated?.(refreshed);
+        const al = refreshed.active_lesson;
+        const summary = buildClientModuleSummary(
+          refreshed,
+          context?.launchMode ?? 'module_guided'
+        );
+
+        return {
+          boardAction: {
+            kind: 'module_lesson_switched',
+            moduleId: String(refreshed.module.id),
+            moduleSlug: refreshed.module.slug,
+            lessonId: al.id,
+            lessonTitle: al.title,
+            orderIndex: al.order_index,
+            moduleContext: summary,
+          },
+          toolResponse: {
+            ok: true,
+            activeLesson: {
+              id: al.id,
+              orderIndex: al.order_index,
+              title: al.title,
+              typeLabel: al.type_label,
+              contentBody: al.content_body,
+              keyPoints: al.key_points,
+              dalilReference: al.dalil_reference,
+              caseStudy: al.case_study,
+              socraticPrompts: al.socratic_prompts,
+              checkpoints: al.checkpoints,
+            },
+            studentNote: refreshed.student_context.active_lesson_note,
+            instruction: `Berhasil berpindah ke Sub-bab ${al.order_index}: "${al.title}" (lessonId=${al.id}). Mulai bahas materi di atas secara bertahap sambil menulis judul & poin intinya ke papan tulis!`,
+          },
+        };
+      }
+
+      case 'log_student_struggle': {
+        const brief = context?.moduleBrief;
+        const rawLessonId = Number(args.lessonId);
+        const lessonId =
+          Number.isFinite(rawLessonId) && rawLessonId > 0
+            ? Math.round(rawLessonId)
+            : brief?.active_lesson?.id ?? 0;
+        const topic =
+          typeof args.topic === 'string' && args.topic.trim()
+            ? args.topic.trim().slice(0, 120)
+            : 'Pertanyaan Selaan Siswa';
+        const studentQuestion =
+          typeof args.studentQuestion === 'string' && args.studentQuestion.trim()
+            ? args.studentQuestion.trim().slice(0, 800)
+            : '';
+        const tutorExplanation =
+          typeof args.tutorExplanation === 'string' && args.tutorExplanation.trim()
+            ? args.tutorExplanation.trim().slice(0, 1000)
+            : '';
+        const matchedMisconception =
+          typeof args.matchedMisconception === 'string' && args.matchedMisconception.trim()
+            ? args.matchedMisconception.trim().slice(0, 400)
+            : undefined;
+
+        if (context?.user) {
+          void emitLmsWebhookEvent({
+            eventType: 'student.interruption',
+            studentId: context.user.id,
+            studentKey: context.user.studentKey,
+            moduleId: brief?.module.id ?? null,
+            moduleSlug: brief?.module.slug ?? null,
+            lessonId: lessonId || null,
+            ngajarinSessionId: context.sessionId ?? null,
+            payload: {
+              topic,
+              student_question: studentQuestion,
+              tutor_answer: tutorExplanation,
+              matched_misconception: matchedMisconception,
+            },
+          });
+        }
+
+        return {
+          boardAction: {
+            kind: 'student_struggle_logged',
+            lessonId,
+            topic,
+          },
+          toolResponse: {
+            ok: true,
+            message: `Catatan kesulitan/selaan "${topic}" telah dikirim ke Monitoring Guru. Lanjutkan membimbing siswa dengan sabar tanpa perlu menyebut bahwa ini dicatat.`,
+          },
         };
       }
 

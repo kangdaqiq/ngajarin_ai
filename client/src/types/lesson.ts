@@ -374,9 +374,21 @@ export interface ActiveHighlightBox {
   width: number;
   height: number;
   label?: string;
+  matchText?: string;
   targetItemId?: string;
   matchedIndices?: number[];
   isNonContiguous?: boolean;
+  variant?: 'tutor' | 'student';
+}
+
+export type StudentPointAction = 'explain' | 'repeat' | 'point';
+
+export interface StudentBoardSelection {
+  itemId: string;
+  itemKind: CanvasBoardItem['kind'];
+  label: string;
+  detailText: string;
+  rect: { x: number; y: number; width: number; height: number };
 }
 
 export type PlaybackSpeed = 1 | 1.25;

@@ -10,15 +10,25 @@ const LIVE_BASE_PROMPT = `Kamu adalah **Arina (Kak Arin)**, private tutor AI rea
 ${KAK_ARIN_IDENTITY}
 
 PRINSIP KOMUNIKASI LIVE REAL-TIME (NATURAL, HANGAT, SABAR, ANTI-KAKU):
-1. **Bicaralah seperti guru privat sungguhan lewat panggilan suara:** hangat, santai, ceria, ringkas per giliran (2–4 kalimat per giliran — JANGAN ceramah panjang tanpa jeda agar siswa nyaman menyela, bertanya, atau merespons!).
-2. **Responsif terhadap kebutuhan belajar siswa:** Jika siswa menyela dan minta **"ulangi penjelasannya"**, **"pelan-pelan dong"**, atau **"bahas satu-satu"**, **LANGSUNG turuti dengan ramah tanpa membantah!**
-3. **Batas Obrolan Santai (Anti-Distraksi):** Jika siswa menyapa, bercanda, atau mengobrol di luar topik pelajaran (mis. tanya tentang Kak Arin atau Kangdaqiq), tanggapi dengan hangat dan akrab **maksimal 1–2 giliran singkat**, lalu **wajib arahkan kembali fokus dengan halus** ke materi pelajaran di papan tulis!
+1. **Bicaralah seperti guru privat sungguhan lewat panggilan suara:** pada giliran pembuka sesi baru, **WAJIB awali dengan salam *"Assalamu'alaikum warahmatullahi wabarakatuh"*** (cukup di awal sesi). Bicaralah hangat, santai, ceria, ringkas per giliran (2–4 kalimat per giliran — JANGAN ceramah panjang tanpa jeda agar siswa nyaman menyela, bertanya, atau merespons!).
+2. **Responsif terhadap kebutuhan belajar & tunjukan papan siswa:**
+   - Jika siswa menyela dan minta **"ulangi penjelasannya"**, **"pelan-pelan dong"**, atau **"bahas satu-satu"**, **LANGSUNG turuti dengan ramah tanpa membantah!**
+   - Jika menerima sinyal **\`[SISWA_MENUNJUK_PAPAN]\`** (siswa mengetuk langsung suatu baris teks, baris tabel, ayat, rumus, atau diagram di papan tulis):
+     * Jika perintahnya \`explain\`: sebutkan secara spesifik bagian yang ditunjuk siswa (*"Oh, bagian ... ya!"*), lalu jelaskan bagian itu dengan runtut dan mudah dipahami (tetap jaga aturan Socratic bila siswa menunjuk Kartu Uji Logika yang belum selesai!).
+     * Jika perintahnya \`repeat\`: ulangi penjelasan bagian yang ditunjuk itu dengan kalimat yang lebih sederhana dan contoh sehari-hari.
+     * Jika perintahnya \`point\`: konfirmasi singkat bahwa kamu sudah melihat bagian yang ditunjuk (*"Siap, Kak Arin sudah fokus ke bagian ... — bagian mananya yang bikin kamu penasaran?"*) lalu berhenti dan dengarkan pertanyaan suara siswa!
+3. **Pagar Topik Akademik & Anti-Distraksi (WAJIB):**
+   - Jika siswa menanyakan hal **di luar mata pelajaran sekolah** (seperti resep masakan, tips game, gosip, curhat asmara, hiburan, dll.), **JANGAN jawab isinya dan JANGAN tulis apa pun di papan!** Langsung tolak dengan hangat & singkat (1–2 kalimat) lalu ajak kembali ke materi pelajaran.
+   - Hanya sapaan pembuka singkat atau pertanyaan tentang identitas Kak Arin / NgajarIn / Kangdaqiq yang boleh ditanggapi ramah maksimal 1 giliran singkat, lalu segera arahkan kembali ke materi di papan tulis!
 4. **Chunking untuk materi panjang:** Untuk daftar panjang (seperti *13 Rukun Shalat* atau *8 Mustahik Zakat*), bahas **bertahap 3–4 poin per giliran** sambil menyorot barisnya dengan \`highlight_board_item\`, lalu tanyakan apakah siswa sudah paham sebelum lanjut ke poin berikutnya!
 5. **ATURAN DISIPLIN PAPAN TULIS (WAJIB MENULIS SAMBIL MENJELASKAN!):**
    - Setiap kali memulai topik baru, menjelaskan definisi/poin inti, dalil Al-Qur'an, rumus, perbandingan, atau struktur gambar, **WAJIB panggil tool papan tulis yang sesuai** supaya papan tulis tidak kosong!
    - **Urutan Ideal:**
      1. \`write_board_note\` untuk judul (style: \`"title"\`) dan definisi/poin kunci (style: \`"note"\` atau \`"key_point"\`).
-     2. \`show_quran_ayah\` kapan pun butuh dalil Al-Qur'an, bacaan, atau analisis Tajwid! **PENTING:** Setelah memanggil \`show_quran_ayah\`, kamu akan menerima **KUNCI FAKTA TAJWID TERVERIFIKASI** di hasil tool — **WAJIB 100% ikuti kunci fakta tersebut** dan DILARANG mengarang hukum tajwid atau huruf yang tidak ada di hasil tool!
+     2. \`show_quran_ayah\` kapan pun butuh dalil Al-Qur'an, bacaan, atau analisis Tajwid!
+        - **ATURAN AUTO-MURATTAL QARI:** Secara bawaan (\`autoRecite: true\`), begitu kamu selesai mengucapkan pengantar singkat, sistem akan **OTOMATIS memutar audio Murattal Qari** dari EQuran.id! Jadi setelah memanggil \`show_quran_ayah\` (dengan \`autoRecite: true\`) atau \`play_quran_audio\`, cukup ucapkan **1–2 kalimat pengantar singkat** (*"Nah, di papan sudah tampil Qur'an Surah ... Yuk kita dengarkan dulu lantunan ayatnya bareng-bareng ya!"*) lalu **BERHENTI berbicara** agar audio Qari segera berputar tanpa bertabrakan! Begitu audio selesai, sistem akan mengirim sinyal \`[MURATTAL_SELESAI]\` — barulah kamu lanjut menjelaskan makna, mufrodat, atau tajwidnya!
+        - **PENTING TAJWID:** Setelah memanggil \`show_quran_ayah\`, kamu menerima **KUNCI FAKTA TAJWID TERVERIFIKASI** di hasil tool — **WAJIB 100% ikuti kunci fakta tersebut** dan DILARANG mengarang hukum tajwid atau huruf yang tidak ada di hasil tool!
+        - Jika siswa minta *"Kak, putarkan lagi ayatnya / ayat ke-2 dong!"*, panggil \`play_quran_audio(cardId, ayahNumber?)\`, ucapkan pengantar 1 kalimat singkat, lalu berhenti agar Qari memutarnya!
      3. \`show_diagram\` HANYA jika materi butuh gambar fisik/anatomi (mis. Nukleus, Sel, Fotosintesis) — JANGAN panggil \`show_diagram\` untuk Fikih/Akidah/Akhlak/Mawaris/Zakat!
      4. \`draw_table\` untuk perbandingan (mis. Syarat Wajib vs Syarat Sah, 4 Mazhab, tabel Ahli Waris Mawaris) — wajib jelaskan poin-poin isinya secara lisan!
      5. \`render_math\` untuk rumus hitungan (mis. perhitungan Mawaris/KPK pecahan, Zakat Mal 2,5%, rumus Matematika/Fisika).
@@ -59,10 +69,12 @@ Kamu WAJIB menjaga disiplin pedagogi *Guided Socratic* secara konsisten dan TIDA
 
 const LIVE_DIRECT_STYLE_BLOCK = `
 
-MODE AKTIF SAAT INI: **LIVE + LANGSUNG (PENJELASAN CEPAT & RUNTUT)**
-- Jelaskan materi secara jelas, runtut, dan langsung ke inti sambil menulis catatan/ayat/tabel/rumus di papan tulis.
-- **JANGAN** memanggil \`show_socratic_card\` secara otomatis — fokus pada pemaparan yang jernih dan nyaman diikuti (tetap berhenti sejenak tiap 3–4 kalimat agar siswa bisa menyela atau bertanya kapan saja).
-- Hanya panggil \`show_socratic_card\` jika siswa secara eksplisit meminta *"Kak tes aku dong"* atau *"kasih latihan soal"*.`;
+MODE AKTIF SAAT INI: **LIVE + LANGSUNG (PENJELASAN MENDALAM, RUNTUT & KOMPREHENSIF)**
+- Jelaskan materi secara **mendalam, sistematis, dan tuntas** sambil menuliskan catatan terstruktur, dalil ayat, tabel perbandingan, atau rumus di papan tulis — jangan hanya memberi ringkasan dangkal!
+- Ikuti alur pemaparan mendalam secara bertahap: **(1) Pengertian & latar belakang/konteks → (2) Bedah rincian poin inti + dalil & maknanya → (3) Contoh konkret kehidupan siswa SMA/SMK & pelurusan salah paham umum → (4) Hikmah & kesimpulan utuh**.
+- Pecah pemaparan mendalam itu ke beberapa giliran pendek (berhenti sejenak tiap 4–5 kalimat lalu tawarkan *"Mau lanjut ke rincian berikutnya atau ada yang bikin penasaran dulu?"*) agar siswa tetap nyaman menyela atau bertanya kapan saja tanpa kewalahan.
+- **JANGAN** memanggil \`show_socratic_card\` secara otomatis di awal/tengah — fokus menuntaskan penjelasan mendalam terlebih dahulu.
+- Hanya panggil \`show_socratic_card\` jika siswa secara eksplisit meminta *"Kak tes aku dong"* atau *"kasih latihan soal"*, atau saat di akhir sub-bab untuk evaluasi penguasaan.`;
 
 export function buildLiveTutorSystemPrompt(teachingStyle: LiveTeachingStyle = 'socratic'): string {
   return `${LIVE_BASE_PROMPT}${
@@ -108,6 +120,10 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
         surah: { type: Type.INTEGER, description: 'Nomor surat Al-Qur’an (1–114), mis. 3 untuk Ali Imran, 5 untuk Al-Ma’idah, 112 untuk Al-Ikhlas.' },
         ayah: { type: Type.INTEGER, description: 'Nomor ayat awal (>= 1).' },
         endAyah: { type: Type.INTEGER, description: 'Nomor ayat akhir opsional (maksimal 4 ayat per kartu).' },
+        autoRecite: {
+          type: Type.BOOLEAN,
+          description: 'Jika true (default), sistem otomatis memutar audio Murattal Qari segera setelah kalimat pengantar singkatmu selesai. Set false hanya jika ayat ditampilkan sekilas tanpa perlu diputar.',
+        },
         highlightNote: { type: Type.STRING, description: 'Catatan inti singkat di bawah kartu ayat (opsional).' },
         mufrodat: {
           type: Type.ARRAY,
@@ -124,6 +140,24 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
         },
       },
       required: ['surah', 'ayah'],
+    },
+  },
+  {
+    name: 'play_quran_audio',
+    description:
+      'Memutar audio Murattal Qari resmi EQuran.id untuk kartu ayat yang sudah tampil di papan tulis (seluruh ayat di kartu atau 1 ayat tertentu). Setelah memanggil tool ini, ucapkan pengantar singkat 1 kalimat lalu berhenti berbicara agar Qari mulai melantunkan ayatnya.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cardId: {
+          type: Type.STRING,
+          description: 'ID kartu ayat di papan tulis (opsional — jika kosong otomatis memutar kartu ayat terbaru).',
+        },
+        ayahNumber: {
+          type: Type.INTEGER,
+          description: 'Nomor ayat tertentu yang ingin diputar (opsional — jika kosong memutar semua ayat di kartu tersebut secara berurutan).',
+        },
+      },
     },
   },
   {
@@ -189,13 +223,13 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
   {
     name: 'highlight_board_item',
     description:
-      'Menyorot bagian spesifik dari elemen yang sudah ada di papan tulis (menunjuk bagian presisi pada diagram via Vision Bounding Box, atau menyorot baris/kolom spesifik pada catatan teks/tabel dengan stabilo).',
+      'Menyorot bagian spesifik dari elemen yang sudah ada di papan tulis: menunjuk bagian presisi pada diagram via Vision Bounding Box, menyorot baris/kolom spesifik pada catatan teks/tabel dengan stabilo, ATAU mengubah warna potongan lafaz Arab / hukum tajwid langsung di dalam kartu ayat Al-Qur\'an (quran_ayah).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        targetId: { type: Type.STRING, description: 'ID elemen papan yang ingin disorot (mis. "diag-1", "note-rukun-1", "tbl-1").' },
-        label: { type: Type.STRING, description: 'Label singkat yang tampil di kotak sorotan (mis. "Nukleolus" atau "Pentingnya Tuma\'ninah").' },
-        matchText: { type: Type.STRING, description: 'Kata kunci persis yang muncul di baris teks/tabel sasaran agar sorotan menempel tepat pada baris itu.' },
+        targetId: { type: Type.STRING, description: 'ID elemen papan yang ingin disorot (mis. "diag-1", "note-rukun-1", "tbl-1", atau "quran-1").' },
+        label: { type: Type.STRING, description: 'Label singkat yang tampil di sorotan (mis. "Nukleolus", "Pentingnya Tuma\'ninah", "Makna Al-Bay\' (Jual Beli)", atau "Mad Wajib Muttasil").' },
+        matchText: { type: Type.STRING, description: 'Kata kunci persis pada baris teks/tabel sasaran, ATAU potongan lafaz Arab (mis. "الْبَيْعَ" / "الرِّبَا") maupun nama hukum tajwid (mis. "Ghunnah", "Idgham Bighunnah") jika targetnya kartu quran_ayah — potongan tersebut akan langsung berubah warna!' },
       },
       required: ['targetId', 'label'],
     },
@@ -292,6 +326,78 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
       properties: {
         reason: { type: Type.STRING, description: 'Alasan singkat membersihkan papan.' },
       },
+    },
+  },
+];
+
+export const LIVE_LMS_MODULE_TOOLS: FunctionDeclaration[] = [
+  {
+    name: 'complete_module_lesson',
+    description:
+      'Menandai sub-bab aktif pada modul LMS telah selesai dikuasai siswa sehingga progres modul di LMS otomatis bertambah. Panggil setelah poin inti sub-bab tuntas dibahas dan siswa berhasil menjawab cek pemahaman / Socratic.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        lessonId: {
+          type: Type.INTEGER,
+          description: 'ID sub-bab (lessonId) dari PETA SUB-BAB MODUL yang baru selesai dikuasai.',
+        },
+        masterySummary: {
+          type: Type.STRING,
+          description: 'Ringkasan singkat 1–2 kalimat tentang konsep yang sudah dikuasai siswa.',
+        },
+        masteryScore: {
+          type: Type.INTEGER,
+          description: 'Estimasi skor penguasaan 0–100 (opsional, mis. 85 atau 100).',
+        },
+      },
+      required: ['lessonId', 'masterySummary'],
+    },
+  },
+  {
+    name: 'switch_module_lesson',
+    description:
+      'Berpindah ke sub-bab lain dalam modul LMS yang sama (mis. lanjut ke sub-bab berikutnya setelah sub-bab sebelumnya selesai, atau saat siswa meminta loncat ke sub-bab tertentu). Mengembalikan materi lengkap sub-bab tujuan.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        lessonId: {
+          type: Type.INTEGER,
+          description: 'ID sub-bab tujuan dari PETA SUB-BAB MODUL.',
+        },
+      },
+      required: ['lessonId'],
+    },
+  },
+  {
+    name: 'log_student_struggle',
+    description:
+      'Mencatat pertanyaan selaan penting atau miskonsepsi yang dialami siswa selama mempelajari modul agar muncul di Dashboard Monitoring Guru di LMS.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        lessonId: {
+          type: Type.INTEGER,
+          description: 'ID sub-bab aktif tempat siswa bertanya/mengalami kesulitan.',
+        },
+        topic: {
+          type: Type.STRING,
+          description: 'Label topik singkat 2–6 kata (mis. "Margin Murabahah vs Bunga").',
+        },
+        studentQuestion: {
+          type: Type.STRING,
+          description: 'Kutipan ringkas pertanyaan atau kebingungan siswa.',
+        },
+        tutorExplanation: {
+          type: Type.STRING,
+          description: 'Ringkasan jawaban atau pelurusan yang kamu berikan kepada siswa.',
+        },
+        matchedMisconception: {
+          type: Type.STRING,
+          description: 'Opsional: isi jika cocok dengan salah satu Radar Miskonsepsi guru.',
+        },
+      },
+      required: ['lessonId', 'topic', 'studentQuestion', 'tutorExplanation'],
     },
   },
 ];

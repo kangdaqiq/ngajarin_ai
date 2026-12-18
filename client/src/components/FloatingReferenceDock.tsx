@@ -10,6 +10,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { DiagramCanvasItem, QuranAyahCanvasItem } from '../types/lesson';
+import { segmentArabicByTajwid } from '../utils/quranTajwidMarkup';
 
 interface FloatingReferenceDockProps {
   quranCard: QuranAyahCanvasItem | null;
@@ -17,6 +18,7 @@ interface FloatingReferenceDockProps {
   activeContextText: string;
   isWaitingSocratic: boolean;
   isCurrentStepReferenceCard: boolean;
+  hasLmsBanner?: boolean;
   activeQuranRecitingKey: string | null;
   onPlayQuranAyah: (cardId: string, ayahNumber: number) => void;
   onStopQuranAudio: () => void;
@@ -56,6 +58,7 @@ export function FloatingReferenceDock({
   activeContextText,
   isWaitingSocratic,
   isCurrentStepReferenceCard,
+  hasLmsBanner = false,
   activeQuranRecitingKey,
   onPlayQuranAyah,
   onStopQuranAudio,
@@ -104,7 +107,10 @@ export function FloatingReferenceDock({
     const isPlayingThis = activeQuranRecitingKey === reciteKey;
 
     return (
-      <aside className="solvely-floating-ref is-quran" aria-label="Referensi ayat Al-Qur'an">
+      <aside
+        className={`solvely-floating-ref is-quran ${hasLmsBanner ? 'has-lms-banner' : ''}`}
+        aria-label="Referensi ayat Al-Qur'an"
+      >
         <div className="solvely-floating-ref-bar">
           <button
             type="button"
@@ -177,8 +183,30 @@ export function FloatingReferenceDock({
 
         {isExpanded && (
           <div className="solvely-floating-ref-body">
-            <p className="solvely-floating-ref-arabic" dir="rtl" lang="ar">
-              {currentAyah.arabic}
+            <p className="solvely-floating-ref-arabic" dir="rtl" lang="ar" translate="no">
+              {(() => {
+                const ayahTajwid = (quranCard.tajwidHighlights ?? []).filter(
+                  (t) =>
+                    t.ayahNumber === currentAyah.number ||
+                    (quranCard.ayahs.length === 1 && !t.ayahNumber)
+                );
+                if (ayahTajwid.length === 0) return currentAyah.arabic;
+                return segmentArabicByTajwid(currentAyah.arabic, ayahTajwid).map((seg, idx) =>
+                  seg.highlight ? (
+                    <span
+                      key={idx}
+                      className={`solvely-tajwid-inline is-cat-${seg.highlight.category}`}
+                      title={`${seg.highlight.ruleName}${
+                        seg.highlight.explanation ? ` — ${seg.highlight.explanation}` : ''
+                      }`}
+                    >
+                      {seg.text}
+                    </span>
+                  ) : (
+                    <span key={idx}>{seg.text}</span>
+                  )
+                );
+              })()}
             </p>
             {currentAyah.latin && (
               <p className="solvely-floating-ref-latin">{currentAyah.latin}</p>
@@ -194,7 +222,10 @@ export function FloatingReferenceDock({
 
   if (hasReadyDiagram && diagramCard) {
     return (
-      <aside className="solvely-floating-ref is-diagram" aria-label="Referensi diagram">
+      <aside
+        className={`solvely-floating-ref is-diagram ${hasLmsBanner ? 'has-lms-banner' : ''}`}
+        aria-label="Referensi diagram"
+      >
         <div className="solvely-floating-ref-bar">
           <button
             type="button"

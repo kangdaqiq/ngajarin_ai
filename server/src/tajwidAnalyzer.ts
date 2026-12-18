@@ -771,9 +771,15 @@ export function selectBalancedTajwidHighlights(
     countPerAyah.set(r.ayahNumber, ayCount + 1);
   }
 
-  // Sort final output in natural reading order (by ayahNumber)
+  const originalOrder = new Map<VerifiedTajwidRule, number>();
+  allRules.forEach((r, idx) => originalOrder.set(r, idx));
+
+  // Sort final output in natural reading order (by ayahNumber, then earliest position in ayah)
   return picked
-    .sort((a, b) => a.ayahNumber - b.ayahNumber)
+    .sort((a, b) => {
+      if (a.ayahNumber !== b.ayahNumber) return a.ayahNumber - b.ayahNumber;
+      return (originalOrder.get(a) ?? 0) - (originalOrder.get(b) ?? 0);
+    })
     .map(({ priority: _p, ...rest }) => rest);
 }
 
