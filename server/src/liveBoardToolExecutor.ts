@@ -10,6 +10,11 @@ import {
 } from './lmsModuleContext.js';
 import { emitLmsWebhookEvent } from './lmsWebhookClient.js';
 import { renderLatexToSvgCard } from './mathRenderer.js';
+import {
+  normalizeSchemaType,
+  sanitizeMermaidCode,
+  type SchemaDiagramType,
+} from './mermaidSanitizer.js';
 import { fetchQuranAyahRange, type QuranAyahItem } from './quranService.js';
 import {
   analyzeAyahTajwid,
@@ -53,6 +58,17 @@ export type LiveBoardActionPayload =
       autoRecite?: boolean;
     }
   | {
+      kind: 'show_dalil_card';
+      id: string;
+      category: 'hadith' | 'ulama' | 'kaidah';
+      title: string;
+      source: string;
+      arabic?: string;
+      latin?: string;
+      translation: string;
+      note?: string;
+    }
+  | {
       kind: 'play_quran_audio';
       cardId?: string;
       ayahNumber?: number;
@@ -63,6 +79,23 @@ export type LiveBoardActionPayload =
       title: string;
       headers: string[];
       rows: string[][];
+    }
+  | {
+      kind: 'draw_schema';
+      id: string;
+      title: string;
+      schemaType: SchemaDiagramType;
+      mermaidCode: string;
+      caption?: string;
+    }
+  | {
+      kind: 'draw_chart';
+      id: string;
+      title: string;
+      chartType: 'donut' | 'bar';
+      unit?: string;
+      items: Array<{ label: string; value: number; note?: string }>;
+      caption?: string;
     }
   | {
       kind: 'render_math';
@@ -110,6 +143,12 @@ export type LiveBoardActionPayload =
       feedback: string;
       probingQuestion?: string;
       takeaway?: string;
+    }
+  | {
+      kind: 'control_camera';
+      mode: 'focus_item' | 'fit_all';
+      targetId?: string;
+      zoom?: number;
     }
   | {
       kind: 'clear_board';
@@ -280,6 +319,62 @@ export async function executeLiveBoardTool(
         };
       }
 
+      case 'show_dalil_card': {
+        const category: 'hadith' | 'ulama' | 'kaidah' =
+          args.category === 'ulama' || args.category === 'kaidah' ? args.category : 'hadith';
+        const title =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, 140)
+            : category === 'hadith'
+              ? 'Dalil Hadits Nabawi'
+              : category === 'kaidah'
+                ? 'Kaidah Fikih'
+                : 'Pendapat Ulama';
+        const source =
+          typeof args.source === 'string' && args.source.trim()
+            ? args.source.trim().slice(0, 140)
+            : category === 'hadith'
+              ? 'Hadits Masyhur'
+              : 'Ulama Mu\'tabar';
+        const translation =
+          typeof args.translation === 'string' ? args.translation.trim().slice(0, 1200) : '';
+        if (!translation) {
+          return { toolResponse: { ok: false, error: 'Isi terjemahan dalil kosong.' } };
+        }
+        const arabic =
+          typeof args.arabic === 'string' && args.arabic.trim()
+            ? args.arabic.trim().slice(0, 1000)
+            : undefined;
+        const latin =
+          typeof args.latin === 'string' && args.latin.trim()
+            ? args.latin.trim().slice(0, 600)
+            : undefined;
+        const note =
+          typeof args.note === 'string' && args.note.trim()
+            ? args.note.trim().slice(0, 320)
+            : undefined;
+        const id =
+          typeof args.id === 'string' && args.id.trim() ? args.id.trim() : autoId('live-dalil');
+        return {
+          boardAction: {
+            kind: 'show_dalil_card',
+            id,
+            category,
+            title,
+            source,
+            arabic,
+            latin,
+            translation,
+            note,
+          },
+          toolResponse: {
+            ok: true,
+            id,
+            message: `Kartu Dalil "${title}" (${source}) berhasil ditampilkan di papan tulis. Jelaskan maknanya secara lisan ke siswa!`,
+          },
+        };
+      }
+
       case 'play_quran_audio': {
         const cardId =
           typeof args.cardId === 'string' && args.cardId.trim() ? args.cardId.trim() : undefined;
@@ -299,6 +394,90 @@ export async function executeLiveBoardTool(
             cardId: cardId || 'latest',
             ayahNumber: ayahNumber ?? 'all',
             instruction: `Pemutaran Murattal Qari (${ayahNumber ? `ayat ${ayahNumber}` : 'semua ayat di kartu'}) sudah diantrekan otomatis. Ucapkan pengantar singkat 1 kalimat saja lalu BERHENTI berbicara agar Qari mulai melantunkan ayatnya, dan tunggu sinyal [MURATTAL_SELESAI]!`,
+          },
+        };
+      }
+
+      case 'draw_schema': {
+        const title =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, 140)
+            : 'Skema Materi';
+        const rawCode = typeof args.mermaidCode === 'string' ? args.mermaidCode : '';
+        const schemaType = normalizeSchemaType(args.schemaType, rawCode);
+        const mermaidCode = sanitizeMermaidCode(rawCode, schemaType);
+        if (!mermaidCode) {
+          return { toolResponse: { ok: false, error: 'Kode skema Mermaid kosong.' } };
+        }
+        const caption =
+          typeof args.caption === 'string' && args.caption.trim()
+            ? args.caption.trim().slice(0, 260)
+            : undefined;
+        const id =
+          typeof args.id === 'string' && args.id.trim() ? args.id.trim() : autoId('live-schema');
+        return {
+          boardAction: {
+            kind: 'draw_schema',
+            id,
+            title,
+            schemaType,
+            mermaidCode,
+            caption,
+          },
+          toolResponse: {
+            ok: true,
+            id,
+            message: `Skema "${title}" (${schemaType}) berhasil digambar di papan tulis. Jelaskan alur/bagian skema ini secara lisan!`,
+          },
+        };
+      }
+
+      case 'draw_chart': {
+        const title =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, 140)
+            : 'Diagram Proporsi';
+        const chartType: 'donut' | 'bar' = args.chartType === 'bar' ? 'bar' : 'donut';
+        const unit =
+          typeof args.unit === 'string' && args.unit.trim()
+            ? args.unit.trim().slice(0, 24)
+            : undefined;
+        const rawItems = Array.isArray(args.items) ? args.items : [];
+        const items = rawItems
+          .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+          .map((x) => ({
+            label: String(x.label ?? '').trim().slice(0, 80),
+            value: Number(x.value),
+            note:
+              typeof x.note === 'string' && x.note.trim()
+                ? x.note.trim().slice(0, 100)
+                : undefined,
+          }))
+          .filter((x) => x.label.length > 0 && Number.isFinite(x.value) && x.value > 0)
+          .slice(0, 8);
+        if (items.length === 0) {
+          return { toolResponse: { ok: false, error: 'Data items grafik kosong atau tidak valid.' } };
+        }
+        const caption =
+          typeof args.caption === 'string' && args.caption.trim()
+            ? args.caption.trim().slice(0, 260)
+            : undefined;
+        const id =
+          typeof args.id === 'string' && args.id.trim() ? args.id.trim() : autoId('live-chart');
+        return {
+          boardAction: {
+            kind: 'draw_chart',
+            id,
+            title,
+            chartType,
+            unit,
+            items,
+            caption,
+          },
+          toolResponse: {
+            ok: true,
+            id,
+            message: `Grafik "${title}" (${items.length} bagian) berhasil ditampilkan di papan tulis. Jelaskan setiap bagiannya ke siswa!`,
           },
         };
       }
@@ -529,6 +708,36 @@ export async function executeLiveBoardTool(
               status === 'in_progress'
                 ? 'Kartu Uji Logika diperbarui (masih dibimbing). Sampaikan umpan balik hangat dan pertanyaan pancinganmu secara lisan, lalu tunggu respon siswa.'
                 : `Kartu Uji Logika selesai dengan status "${status}". Sampaikan apresiasi/penjelasan singkat lalu lanjutkan ke materi berikutnya!`,
+          },
+        };
+      }
+
+      case 'control_camera': {
+        const mode: 'focus_item' | 'fit_all' = args.mode === 'fit_all' ? 'fit_all' : 'focus_item';
+        const targetId =
+          typeof args.targetId === 'string' && args.targetId.trim()
+            ? args.targetId.trim().slice(0, 120)
+            : undefined;
+        const rawZoom = Number(args.zoom);
+        const zoom =
+          Number.isFinite(rawZoom) && rawZoom >= 0.5 && rawZoom <= 1.35
+            ? Math.round(rawZoom * 100) / 100
+            : undefined;
+        return {
+          boardAction: {
+            kind: 'control_camera',
+            mode,
+            targetId,
+            zoom,
+          },
+          toolResponse: {
+            ok: true,
+            mode,
+            targetId,
+            message:
+              mode === 'fit_all'
+                ? 'Kamera sudah di-zoom out menampilkan keseluruhan papan tulis.'
+                : `Kamera sudah diarahkan fokus ke elemen "${targetId || 'terbaru'}".`,
           },
         };
       }

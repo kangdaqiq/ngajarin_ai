@@ -124,6 +124,7 @@ import {
   listSessionsForUser,
   updateSessionForUser,
   upsertUser,
+  type ClientLiveResumeSnapshot,
   type StoredLayoutState,
 } from './storage/sessionStore.js';
 
@@ -143,6 +144,7 @@ interface SetupConfigPayload {
   voiceName?: string;
   systemInstruction?: string;
   tools?: FunctionDeclaration[];
+  resumeSnapshot?: ClientLiveResumeSnapshot;
 }
 
 interface ToolResponseItemPayload {
@@ -2404,6 +2406,10 @@ wss.on('connection', (ws: WebSocket) => {
   let activeTeachingStyle: LiveTeachingStyle = 'socratic';
   let sessionStartedWebhookSent = false;
   let lastSavedTextTurnAt = 0;
+  let hadBoardToolInCurrentTurn = false;
+  let hadSocraticToolInCurrentTurn = false;
+  let hasActiveSocraticCard = false;
+  let socraticTurnsWithoutCard = 0;
 
   const closeLiveSession = (notifyClient = false, reason?: string): void => {
     if (sessionStartedWebhookSent && authenticatedLiveUser) {
@@ -2458,6 +2464,42 @@ wss.on('connection', (ws: WebSocket) => {
         name: call.name ?? 'unknown_tool',
         args: isRecord(call.args) ? call.args : {},
       }));
+      if (
+        functionCalls.some((c) =>
+          [
+            'write_board_note',
+            'show_quran_ayah',
+            'show_dalil_card',
+            'draw_schema',
+            'draw_chart',
+            'draw_table',
+            'render_math',
+            'show_diagram',
+            'highlight_board_item',
+            'show_socratic_card',
+            'update_socratic_card',
+          ].includes(c.name)
+        )
+      ) {
+        hadBoardToolInCurrentTurn = true;
+      }
+      for (const c of functionCalls) {
+        if (c.name === 'show_socratic_card') {
+          hadSocraticToolInCurrentTurn = true;
+          hasActiveSocraticCard = true;
+          socraticTurnsWithoutCard = 0;
+        } else if (c.name === 'update_socratic_card') {
+          hadSocraticToolInCurrentTurn = true;
+          const st = typeof c.args.status === 'string' ? c.args.status : '';
+          if (st === 'mastered' || st === 'needs_review') {
+            hasActiveSocraticCard = false;
+            socraticTurnsWithoutCard = 0;
+          }
+        } else if (c.name === 'clear_board') {
+          hasActiveSocraticCard = false;
+          socraticTurnsWithoutCard = 0;
+        }
+      }
       console.log(
         '[Gemini -> Server/Client] Tool calls:',
         functionCalls.map((c) => `${c.name}(${c.id})`).join(', ')
@@ -2673,7 +2715,70 @@ wss.on('connection', (ws: WebSocket) => {
             });
           }
         }
-        liveUserTranscriptBuf = '';
+        // Silent Auto-Nudge: if Kak Arin spoke a substantive explanation (>130 chars) without
+      // calling ANY whiteboard tool, inject a silent turnComplete:false reminder so the very
+      // next turn (whether triggered by voice or text) writes/highlights on the board!
+      if (
+        isNgajarinLivePreset &&
+        liveSession &&
+        !hadBoardToolInCurrentTurn &&
+        cleanAi.length >= 130
+      ) {
+        try {
+          liveSession.sendClientContent({
+            turns: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: '[PENGINGAT_PAPAN_SENYAP] Giliran penjelasan barusan hanya suara tanpa menulis atau menyorot di papan tulis. Pada giliran penjelasan/pendalaman berikutnya, WAJIB panggil minimal 1 tool papan tulis (write_board_note / draw_schema / draw_chart / draw_table / show_dalil_card / show_quran_ayah / highlight_board_item) sebelum atau sambil berbicara agar siswa tetap mendapat catatan visual!',
+                  },
+                ],
+              },
+            ],
+            turnComplete: false,
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      // Silent Socratic Auto-Nudge: in Socratic mode, if Kak Arin has explained material for
+      // >= 2 substantive turns without showing a Socratic card (and none is currently active),
+      // inject a silent turnComplete:false reminder so the next turn triggers show_socratic_card!
+      if (
+        isNgajarinLivePreset &&
+        liveSession &&
+        activeTeachingStyle === 'socratic' &&
+        !hasActiveSocraticCard &&
+        !hadSocraticToolInCurrentTurn &&
+        cleanAi.length >= 110
+      ) {
+        socraticTurnsWithoutCard += 1;
+        if (socraticTurnsWithoutCard >= 2) {
+          socraticTurnsWithoutCard = 0;
+          try {
+            liveSession.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: '[PENGINGAT_SOCRATIC_SENYAP] Kamu sedang berada di MODE GUIDED SOCRATIC dan sudah menjelaskan materi selama 2 giliran tanpa memunculkan Kartu Uji Logika. Pada giliran berikutnya, WAJIB panggil tool show_socratic_card untuk menguji pemahaman/penalaran siswa di papan tulis (JANGAN hanya bertanya lewat suara tanpa kartu)!',
+                    },
+                  ],
+                },
+              ],
+              turnComplete: false,
+            });
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+      hadBoardToolInCurrentTurn = false;
+      hadSocraticToolInCurrentTurn = false;
+      liveUserTranscriptBuf = '';
         liveAiTranscriptBuf = '';
       }
       sendToClient(ws, { type: 'turn_complete' });
@@ -2696,6 +2801,10 @@ wss.on('connection', (ws: WebSocket) => {
     liveUserTranscriptBuf = '';
     liveAiTranscriptBuf = '';
     pendingToolExecutions = 0;
+    hadBoardToolInCurrentTurn = false;
+    hadSocraticToolInCurrentTurn = false;
+    hasActiveSocraticCard = false;
+    socraticTurnsWithoutCard = 0;
 
     isNgajarinLivePreset = configPayload?.preset === 'ngajarin_live';
     const liveTeachingStyle: LiveTeachingStyle =
@@ -2748,7 +2857,11 @@ wss.on('connection', (ws: WebSocket) => {
         : '';
 
     const resumePromptBlock = isNgajarinLivePreset
-      ? buildLiveResumePromptBlock(authenticatedLiveUser, resumedSessionDetail)
+      ? buildLiveResumePromptBlock(
+          authenticatedLiveUser,
+          resumedSessionDetail,
+          configPayload?.resumeSnapshot
+        )
       : '';
 
     activeVoice = isNgajarinLivePreset
@@ -2914,6 +3027,22 @@ wss.on('connection', (ws: WebSocket) => {
         if (!liveSession || !msg.text.trim()) return;
         try {
           const textClean = msg.text.trim();
+          if (textClean.startsWith('[SISTEM_GAYA_MENGAJAR]')) {
+            if (/MODE LANGSUNG/i.test(textClean)) {
+              activeTeachingStyle = 'direct';
+              socraticTurnsWithoutCard = 0;
+            } else if (/MODE GUIDED SOCRATIC/i.test(textClean)) {
+              activeTeachingStyle = 'socratic';
+              socraticTurnsWithoutCard = 0;
+            }
+          }
+          if (textClean.startsWith('[SISWA_BUKA_PENJELASAN]')) {
+            hasActiveSocraticCard = false;
+            socraticTurnsWithoutCard = 0;
+          } else if (textClean.startsWith('[SISWA_ULANG_SOAL]')) {
+            hasActiveSocraticCard = true;
+            socraticTurnsWithoutCard = 0;
+          }
           if (
             authenticatedLiveUser &&
             activeChatSessionId &&

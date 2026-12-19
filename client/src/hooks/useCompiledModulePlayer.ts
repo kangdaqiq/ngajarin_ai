@@ -20,17 +20,24 @@ import type {
   ActiveHighlightBox,
   CameraFocus,
   CanvasBoardItem,
+  ChartCanvasItem,
+  DalilCanvasItem,
   DiagramCanvasItem,
   HandwritingCanvasItem,
   InkColor,
   MathCardCanvasItem,
   PlaybackSpeed,
   QuranAyahCanvasItem,
+  SchemaCanvasItem,
   SocraticCardCanvasItem,
   StudentBoardSelection,
   StudentPointAction,
   TableCanvasItem,
 } from '../types/lesson';
+import {
+  findMatchedLineIndices,
+  normalizeBoardNewlines,
+} from '../utils/boardHighlightMatcher';
 import type { ModuleLessonCompletedEvent } from './useLiveWhiteboardTutor';
 
 export type CompiledPlayerPhase =
@@ -278,6 +285,9 @@ export function useCompiledModulePlayer(options: UseCompiledModulePlayerOptions)
     }
     if (it.kind === 'socratic_card') return 260;
     if (it.kind === 'quran_ayah') return 360;
+    if (it.kind === 'dalil_card') return 260;
+    if (it.kind === 'schema') return 340;
+    if (it.kind === 'chart') return 300;
     if (it.kind === 'table') return 140 + it.rows.length * 44;
     if (it.kind === 'diagram') return (it.height || 340) + 56;
     if (it.kind === 'math_card') return 180;
@@ -653,15 +663,30 @@ export function useCompiledModulePlayer(options: UseCompiledModulePlayerOptions)
         const targetItem = targetId
           ? itemsRef.current.find((i) => i.id === targetId)
           : itemsRef.current[itemsRef.current.length - 1];
+        const matchText = typeof act.matchText === 'string' ? act.matchText : undefined;
+        const label = typeof act.label === 'string' ? act.label : 'Fokus Penting';
+        let matchedIndices: number[] | undefined;
+
+        if (targetItem?.kind === 'handwriting') {
+          const lines = normalizeBoardNewlines(targetItem.text).split('\n');
+          const hits = findMatchedLineIndices(lines, matchText, label, step.narration);
+          if (hits.length > 0) matchedIndices = hits;
+        } else if (targetItem?.kind === 'table') {
+          const rowTexts = targetItem.rows.map((r) => r.join(' '));
+          const hits = findMatchedLineIndices(rowTexts, matchText, label, step.narration);
+          if (hits.length > 0) matchedIndices = hits;
+        }
+
         setHighlightBox({
           id: `hl-${step.stepId}-${Date.now()}`,
           targetX: Number(act.targetX) || targetItem?.x || 60,
           targetY: Number(act.targetY) || targetItem?.y || 100,
           width: Number(act.width) || 460,
           height: Number(act.height) || 120,
-          label: typeof act.label === 'string' ? act.label : 'Fokus Penting',
-          matchText: typeof act.matchText === 'string' ? act.matchText : undefined,
+          label,
+          matchText,
           targetItemId: targetItem?.id,
+          matchedIndices,
         });
         return null;
       }
@@ -695,6 +720,60 @@ export function useCompiledModulePlayer(options: UseCompiledModulePlayerOptions)
           instantComplete: false,
         };
         nextItem = hw;
+      } else if (type === 'show_dalil_card') {
+        const dalilItem: DalilCanvasItem = {
+          kind: 'dalil_card',
+          id,
+          category:
+            act.category === 'ulama' || act.category === 'kaidah' ? act.category : 'hadith',
+          title: String(act.title || 'Dalil Hadits & Ulama'),
+          source: String(act.source || 'Sumber Masyhur'),
+          arabic: typeof act.arabic === 'string' && act.arabic.trim() ? act.arabic.trim() : undefined,
+          latin: typeof act.latin === 'string' && act.latin.trim() ? act.latin.trim() : undefined,
+          translation: String(act.translation || ''),
+          note: typeof act.note === 'string' && act.note.trim() ? act.note.trim() : undefined,
+          x: Number(act.x) || 620,
+          y: Number(act.y) || 110,
+        };
+        nextItem = dalilItem;
+      } else if (type === 'draw_schema') {
+        const schemaItem: SchemaCanvasItem = {
+          kind: 'schema',
+          id,
+          title: String(act.title || 'Skema Materi'),
+          schemaType:
+            act.schemaType === 'mindmap' ||
+            act.schemaType === 'sequence' ||
+            act.schemaType === 'timeline'
+              ? act.schemaType
+              : 'flowchart',
+          mermaidCode: String(act.mermaidCode || ''),
+          caption: typeof act.caption === 'string' ? act.caption : undefined,
+          x: Number(act.x) || 60,
+          y: Number(act.y) || 220,
+        };
+        nextItem = schemaItem;
+      } else if (type === 'draw_chart') {
+        const rawChartItems = Array.isArray(act.items) ? act.items : [];
+        const chartItem: ChartCanvasItem = {
+          kind: 'chart',
+          id,
+          title: String(act.title || 'Diagram Proporsi'),
+          chartType: act.chartType === 'bar' ? 'bar' : 'donut',
+          unit: typeof act.unit === 'string' ? act.unit : undefined,
+          items: rawChartItems
+            .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+            .map((x) => ({
+              label: String(x.label ?? ''),
+              value: Number(x.value) || 0,
+              note: typeof x.note === 'string' ? x.note : undefined,
+            }))
+            .filter((x) => x.label && x.value > 0),
+          caption: typeof act.caption === 'string' ? act.caption : undefined,
+          x: Number(act.x) || 60,
+          y: Number(act.y) || 220,
+        };
+        nextItem = chartItem;
       } else if (type === 'draw_table') {
         const tbl: TableCanvasItem = {
           kind: 'table',

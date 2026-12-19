@@ -49,6 +49,13 @@ import {
 } from './utils/sessionApi';
 import ngajarinIcon from './assets/ngajarin-icon.png';
 import ngajarinWordmark from './assets/ngajarin-wordmark.png';
+import {
+  clearGuestChatFromUrlAndStorage,
+  ensureGuestChatIdInUrl,
+  loadGuestBoardSnapshot,
+  readGuestChatIdFromUrl,
+  saveGuestBoardSnapshot,
+} from './utils/guestSessionStorage';
 import type {
   CanvasBoardItem,
   DiagramCanvasItem,
@@ -297,6 +304,42 @@ export function App() {
           moduleSlug: res.moduleContext?.moduleSlug ?? null,
           lessonId: res.moduleContext?.activeLesson?.id ?? null,
         });
+      } else if (!res.embedMode) {
+        // Guest (non-login) URL-scoped session restore (?chat=g-xxxx)
+        const guestChatId = readGuestChatIdFromUrl();
+        if (guestChatId) {
+          const snap = loadGuestBoardSnapshot(guestChatId);
+          if (snap && snap.boardItems.length > 0) {
+            setTeachingStyle(snap.teachingStyle);
+            liveTutor.restoreSessionSnapshot({
+              id: snap.id,
+              userId: 'guest',
+              title: 'Sesi Tamu',
+              subjectTag: null,
+              lmsModuleId: null,
+              lmsModuleSlug: null,
+              lmsLessonId: null,
+              launchMode: 'free_tutor',
+              teachingStyle: snap.teachingStyle,
+              masteredCount: 0,
+              messageCount: 0,
+              boardItemCount: snap.boardItems.length,
+              createdAt: snap.updatedAt,
+              updatedAt: snap.updatedAt,
+              boardItems: snap.boardItems,
+              layoutState: { leftY: 64, rightY: 118, lastFocusedItemId: null },
+              summaryContext: '',
+              messages: (snap.recentMessages ?? []).map((m, idx) => ({
+                id: `guest-msg-${idx}`,
+                sessionId: snap.id,
+                role: m.role,
+                kind: 'text' as const,
+                content: m.content,
+                createdAt: snap.updatedAt,
+              })),
+            });
+          }
+        }
       }
     });
     return () => {
@@ -520,6 +563,22 @@ export function App() {
       setForceLiveMode(false);
     }
   }, [moduleContext?.moduleSlug, moduleContext?.activeLesson?.id, moduleContext?.playbackMode]);
+
+  // Persist guest (non-login) board state + recent dialogue into localStorage bound to ?chat=g-xxxx URL
+  const guestHasSavedRef = useRef(false);
+  useEffect(() => {
+    if (studentUser || isEmbedMode || moduleContext) return;
+    if (liveTutor.items.length > 0 || liveTutor.recentMessages.length > 0) {
+      const chatId = ensureGuestChatIdInUrl();
+      if (chatId) {
+        guestHasSavedRef.current = true;
+        saveGuestBoardSnapshot(chatId, liveTutor.items, teachingStyle, liveTutor.recentMessages);
+      }
+    } else if (guestHasSavedRef.current) {
+      guestHasSavedRef.current = false;
+      clearGuestChatFromUrlAndStorage();
+    }
+  }, [isEmbedMode, liveTutor.items, liveTutor.recentMessages, moduleContext, studentUser, teachingStyle]);
 
   const activeItems = isCompiledModeActive ? compiledPlayer.items : liveTutor.items;
   const activeSocratic = isCompiledModeActive

@@ -147,12 +147,65 @@ export interface SocraticPromptAction {
   revealSummary?: string;
 }
 
+export type SchemaDiagramType = 'flowchart' | 'mindmap' | 'sequence' | 'timeline';
+
+export interface DrawSchemaAction {
+  type: 'draw_schema';
+  id?: string;
+  title: string;
+  schemaType?: SchemaDiagramType;
+  mermaidCode: string;
+  caption?: string;
+  x?: number;
+  y?: number;
+}
+
+export type BoardChartType = 'donut' | 'bar';
+
+export interface ChartDataEntry {
+  label: string;
+  value: number;
+  note?: string;
+  color?: string;
+}
+
+export interface DrawChartAction {
+  type: 'draw_chart';
+  id?: string;
+  title: string;
+  chartType?: BoardChartType;
+  unit?: string;
+  items: ChartDataEntry[];
+  caption?: string;
+  x?: number;
+  y?: number;
+}
+
+export type DalilCardCategory = 'hadith' | 'ulama' | 'kaidah';
+
+export interface ShowDalilCardAction {
+  type: 'show_dalil_card';
+  id?: string;
+  category: DalilCardCategory;
+  title: string;
+  source: string;
+  arabic?: string;
+  latin?: string;
+  translation: string;
+  note?: string;
+  x?: number;
+  y?: number;
+}
+
 export type LessonAction =
   | WriteHandwritingAction
   | GenerateDiagramAction
   | RenderMathAction
   | DrawTableAction
+  | DrawSchemaAction
+  | DrawChartAction
   | QuranAyahAction
+  | ShowDalilCardAction
   | HighlightBoxAction
   | SocraticPromptAction
   | ShowChoiceCardAction;
@@ -238,6 +291,43 @@ export interface TableCanvasItem {
   title: string;
   headers: string[];
   rows: string[][];
+  x: number;
+  y: number;
+}
+
+export interface SchemaCanvasItem {
+  kind: 'schema';
+  id: string;
+  title: string;
+  schemaType: SchemaDiagramType;
+  mermaidCode: string;
+  caption?: string;
+  x: number;
+  y: number;
+}
+
+export interface ChartCanvasItem {
+  kind: 'chart';
+  id: string;
+  title: string;
+  chartType: BoardChartType;
+  unit?: string;
+  items: ChartDataEntry[];
+  caption?: string;
+  x: number;
+  y: number;
+}
+
+export interface DalilCanvasItem {
+  kind: 'dalil_card';
+  id: string;
+  category: DalilCardCategory;
+  title: string;
+  source: string;
+  arabic?: string;
+  latin?: string;
+  translation: string;
+  note?: string;
   x: number;
   y: number;
 }
@@ -363,7 +453,10 @@ export type CanvasBoardItem =
   | DiagramCanvasItem
   | MathCardCanvasItem
   | TableCanvasItem
+  | SchemaCanvasItem
+  | ChartCanvasItem
   | QuranAyahCanvasItem
+  | DalilCanvasItem
   | SocraticCardCanvasItem
   | ChoiceCardCanvasItem;
 

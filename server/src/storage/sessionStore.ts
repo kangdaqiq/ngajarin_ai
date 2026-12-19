@@ -638,14 +638,20 @@ export function getStudentProgressSummary(studentId: string): StudentProgressSum
   };
 }
 
+export interface ClientLiveResumeSnapshot {
+  boardItems?: unknown[];
+  recentMessages?: Array<{ role: 'student' | 'tutor'; content: string }>;
+}
+
 /**
  * Formats compact, high-signal session memory for Gemini Live systemInstruction
- * so Kak Arin seamlessly continues an existing student session with full awareness
+ * so Kak Arin seamlessly continues an existing student or guest session with full awareness
  * of the student's name, current whiteboard elements (including IDs!), and recent turns.
  */
 export function buildLiveResumePromptBlock(
   user: AuthenticatedStudentUser | null,
-  session: ChatSessionDetail | null
+  session: ChatSessionDetail | null,
+  clientSnapshot?: ClientLiveResumeSnapshot | null
 ): string {
   const sections: string[] = [];
 
@@ -657,9 +663,30 @@ export function buildLiveResumePromptBlock(
     );
   }
 
-  if (session && (session.boardItems.length > 0 || session.messages.length > 0)) {
+  const dbItems = session?.boardItems ?? [];
+  const localItems = Array.isArray(clientSnapshot?.boardItems) ? clientSnapshot.boardItems : [];
+  const effectiveItems = localItems.length > dbItems.length ? localItems : dbItems;
+
+  const dbMessages = (session?.messages ?? [])
+    .filter((m) => m.kind !== 'board_action')
+    .map((m) => ({
+      role: m.role === 'student' ? ('student' as const) : ('tutor' as const),
+      content: m.content,
+    }));
+  const localMessages = Array.isArray(clientSnapshot?.recentMessages)
+    ? clientSnapshot.recentMessages.filter(
+        (m) =>
+          (m.role === 'student' || m.role === 'tutor') &&
+          typeof m.content === 'string' &&
+          m.content.trim().length > 0
+      )
+    : [];
+  const effectiveMessages =
+    localMessages.length > dbMessages.length ? localMessages : dbMessages;
+
+  if (effectiveItems.length > 0 || effectiveMessages.length > 0) {
     const boardLines: string[] = [];
-    for (const raw of session.boardItems.slice(-14)) {
+    for (const raw of effectiveItems.slice(-14)) {
       if (typeof raw !== 'object' || raw === null) continue;
       const it = raw as Record<string, unknown>;
       const id = String(it.id || '');
@@ -671,6 +698,14 @@ export function buildLiveResumePromptBlock(
         boardLines.push(
           `- [${id}] Ayat Al-Qur'an: QS. ${String(it.surahNameLatin || it.surahNumber)} ayat ${String(it.startAyah)}–${String(it.endAyah)}`
         );
+      } else if (kind === 'dalil_card') {
+        boardLines.push(
+          `- [${id}] Kartu Dalil (${String(it.source || '')}): "${String(it.title || '').slice(0, 90)}"`
+        );
+      } else if (kind === 'schema') {
+        boardLines.push(`- [${id}] Skema (${String(it.schemaType || 'flowchart')}): "${String(it.title || 'Skema')}"`);
+      } else if (kind === 'chart') {
+        boardLines.push(`- [${id}] Grafik (${String(it.chartType || 'donut')}): "${String(it.title || 'Grafik')}"`);
       } else if (kind === 'table') {
         boardLines.push(`- [${id}] Tabel: "${String(it.title || 'Tabel')}"`);
       } else if (kind === 'math_card') {
@@ -688,17 +723,17 @@ export function buildLiveResumePromptBlock(
       }
     }
 
-    const recentDialogue = session.messages
-      .filter((m) => m.kind !== 'board_action')
+    const recentDialogue = effectiveMessages
       .slice(-12)
       .map((m) => `${m.role === 'student' ? 'Siswa' : 'Kak Arin'}: ${m.content.slice(0, 220)}`);
 
+    const sessionLabel = session?.title || 'Sesi Belajar Berjalan';
     sections.push(
-      `KONTEKS LANJUTAN SESI SEBELUMNYA (Judul: "${session.title}"):
-Siswa baru saja MEMBUKA KEMBALI riwayat sesi belajar ini untuk MELANJUTKAN pembahasan.
+      `KONTEKS LANJUTAN SESI SEBELUMNYA (Judul: "${sessionLabel}"):
+Siswa baru saja MENYAMBUNG ULANG / MEMBUKA KEMBALI sesi belajar ini untuk MELANJUTKAN pembahasan yang sudah ada di papan tulis.
 **ATURAN RESUME:**
 - JANGAN mengulang dari nol atau menghapus papan (\`clear_board\`) kecuali siswa minta ganti topik baru!
-- Kamu bisa langsung menyorot (\`highlight_board_item\`) atau memperbarui (\`update_socratic_card\`) elemen yang sudah ada di papan memakai ID-nya di bawah.
+- Kamu SUDAH TAHU semua isi papan dan percakapan terakhir di bawah ini — langsung sambung dengan natural dan rujuk kartu yang sudah ada memakai ID-nya (\`highlight_board_item\`, \`control_camera\`, atau \`update_socratic_card\`).
 ${boardLines.length > 0 ? `\nISI PAPAN TULIS SAAT INI:\n${boardLines.join('\n')}` : ''}
 ${recentDialogue.length > 0 ? `\nRINGKASAN PERCAKAPAN TERAKHIR:\n${recentDialogue.join('\n')}` : ''}`
     );

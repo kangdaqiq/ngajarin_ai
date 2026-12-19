@@ -5257,3 +5257,489 @@ body {
   filter: brightness(1.06);
   transform: translateY(-1px);
 }
+
+/* ============================================================================
+   Precision DOM Inline Highlight + SchemaCard (Mermaid) + ChartCard (SVG)
+   ============================================================================ */
+
+.solvely-inline-mark {
+  background: linear-gradient(120deg, rgba(250, 204, 21, 0.45) 0%, rgba(253, 224, 71, 0.65) 100%);
+  color: #0f172a;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.solvely-inline-hl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.solvely-board-table-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.solvely-board-table-card.is-table-focused {
+  box-shadow: 0 0 0 2px #f59e0b, 0 12px 28px rgba(245, 158, 11, 0.14);
+}
+
+/* SchemaCard (Mermaid SVG) */
+.solvely-schema-card {
+  position: absolute;
+  width: 560px;
+  max-width: 640px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.solvely-schema-card.is-schema-focused {
+  border-color: #059669;
+  box-shadow: 0 0 0 2px #10b981, 0 14px 32px rgba(5, 150, 105, 0.16);
+}
+
+.solvely-schema-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #eef2ff 100%);
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.solvely-schema-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.solvely-schema-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #059669;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.solvely-schema-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.solvely-schema-body {
+  padding: 14px 16px;
+  background: #ffffff;
+  overflow-x: auto;
+}
+
+.solvely-schema-svg-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 120px;
+}
+
+.solvely-schema-svg-wrap svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.solvely-schema-svg-wrap .is-schema-node-highlighted rect,
+.solvely-schema-svg-wrap .is-schema-node-highlighted polygon,
+.solvely-schema-svg-wrap .is-schema-node-highlighted circle,
+.solvely-schema-svg-wrap .is-schema-node-highlighted path {
+  fill: #fef3c7 !important;
+  stroke: #d97706 !important;
+  stroke-width: 3px !important;
+  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55));
+}
+
+.solvely-schema-loading {
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.solvely-schema-fallback-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #1e293b;
+}
+
+.solvely-schema-caption {
+  padding: 10px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+/* ChartCard (Pure SVG Donut & Bar) */
+.solvely-chart-card {
+  position: absolute;
+  width: 540px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.solvely-chart-card.is-chart-focused {
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 2px #6366f1, 0 14px 32px rgba(79, 70, 229, 0.16);
+}
+
+.solvely-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #eef2ff 0%, #f0fdf4 100%);
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.solvely-chart-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.solvely-chart-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.solvely-chart-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.solvely-chart-body {
+  padding: 16px;
+}
+
+.solvely-donut-layout {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.solvely-donut-svg {
+  width: 156px;
+  height: 156px;
+  flex-shrink: 0;
+}
+
+.solvely-donut-slice {
+  transition: stroke-width 0.2s ease, opacity 0.2s ease;
+}
+
+.solvely-donut-total-val {
+  font-size: 18px;
+  font-weight: 800;
+  fill: #0f172a;
+}
+
+.solvely-donut-total-unit {
+  font-size: 11px;
+  font-weight: 600;
+  fill: #64748b;
+}
+
+.solvely-chart-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.solvely-chart-legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.solvely-chart-legend-row.is-entry-highlighted,
+.solvely-bar-row.is-entry-highlighted {
+  background: #fef3c7;
+  box-shadow: inset 0 0 0 1.5px #f59e0b;
+}
+
+.solvely-chart-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.solvely-chart-legend-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.solvely-chart-legend-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.solvely-chart-legend-label {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.solvely-chart-legend-val {
+  font-weight: 700;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.solvely-chart-legend-note {
+  display: block;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.solvely-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.solvely-bar-row {
+  padding: 6px 8px;
+  border-radius: 10px;
+}
+
+.solvely-bar-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+
+.solvely-bar-label {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.solvely-bar-val {
+  font-weight: 700;
+  color: #334155;
+}
+
+.solvely-bar-track {
+  height: 12px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.solvely-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.solvely-bar-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.solvely-chart-caption {
+  padding: 10px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+/* DalilCard (Hadits Nabawi, Qaul Ulama, Kaidah Fikih) */
+.solvely-dalil-card {
+  position: absolute;
+  width: 520px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.solvely-dalil-card.is-hadith {
+  border-color: #a7f3d0;
+}
+.solvely-dalil-card.is-ulama {
+  border-color: #c7d2fe;
+}
+.solvely-dalil-card.is-kaidah {
+  border-color: #fde68a;
+}
+
+.solvely-dalil-card.is-dalil-focused {
+  box-shadow: 0 0 0 2px #d97706, 0 14px 32px rgba(217, 119, 6, 0.16);
+}
+
+.solvely-dalil-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  color: #ffffff;
+}
+
+.solvely-dalil-card.is-hadith .solvely-dalil-header {
+  background: linear-gradient(135deg, #065f46 0%, #047857 100%);
+}
+.solvely-dalil-card.is-ulama .solvely-dalil-header {
+  background: linear-gradient(135deg, #3730a3 0%, #4f46e5 100%);
+}
+.solvely-dalil-card.is-kaidah .solvely-dalil-header {
+  background: linear-gradient(135deg, #92400e 0%, #b45309 100%);
+}
+
+.solvely-dalil-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.solvely-dalil-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.solvely-dalil-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.solvely-dalil-source {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.solvely-dalil-focus-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 16px 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.solvely-dalil-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solvely-dalil-arabic {
+  margin: 0;
+  font-family: 'Noto Naskh Arabic', 'Amiri', 'Segoe UI', sans-serif;
+  font-size: 23px;
+  line-height: 2;
+  color: #0f172a;
+  text-align: right;
+}
+
+.solvely-dalil-latin {
+  margin: 0;
+  font-size: 12.5px;
+  font-style: italic;
+  color: #475569;
+}
+
+.solvely-dalil-translation {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.solvely-dalil-note {
+  padding: 10px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #334155;
+}

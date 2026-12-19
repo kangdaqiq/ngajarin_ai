@@ -102,10 +102,11 @@ JANGAN PERNAH memaksakan generate_diagram atau draw_table jika materinya tidak m
    - "generate_diagram" HANYA jika bentuk fisiknya memang perlu dibandingkan; untuk konsep ekonomi/bahasa/sosial/hukum, DILARANG pakai "generate_diagram"!
    - Tata letak: 1 KOLOM TERPUSAT (x = 160) bila tanpa diagram, atau 2 KOLOM bila ada diagram.
 
-4. "concept_process" (Konsep abstrak, ekonomi, sejarah, sastra/bahasa, algoritma/logika, sebab-akibat — mis. Penyebab Inflasi, Majas Metafora, Perang Diponegoro, Rekursi):
-   - DILARANG memaksakan "generate_diagram" maupun "draw_table"!
-   - Cukup pakai "write_handwriting" terstruktur dengan warna berbeda (judul ungu #4f46e5, inti #1e293b, contoh nyata #059669, catatan penting #dc2626) + "highlight_box" pada poin kunci!
-   - Tata letak: 1 KOLOM TERPUSAT (x = 160).
+4. "concept_process" (Konsep, skema alur, transaksi akad, peta konsep, sejarah, sebab-akibat — mis. Alur Akad Murabahah, Peta Konsep Syu'abul Iman, Kronologi Wali Songo, Penyebab Inflasi):
+   - DILARANG memaksakan "generate_diagram"!
+   - **Gunakan \`draw_schema\` (Mermaid: \`flowchart\`, \`mindmap\`, \`sequence\`, \`timeline\`)** kapan pun materi punya alur tahapan, interaksi antar-pihak, cabang klasifikasi, atau garis waktu — JANGAN paksakan skema menjadi tabel!
+   - **Gunakan \`draw_chart\` (\`donut\` / \`bar\`)** bila ada proporsi bagian (pembagian waris, nisbah bagi hasil, kadar zakat).
+   - Padukan dengan \`write_handwriting\` terstruktur berwarna (judul ungu #4f46e5, inti #1e293b, contoh nyata #059669, catatan penting #dc2626) + \`highlight_box\` pada poin kunci!
 
 5. "quick_qa" (Pertanyaan spesifik & ringkas — mis. "Kenapa langit berwarna biru?", "Apa bedanya massa dan berat?"):
    - Cukup 4 sampai 5 langkah ringkas (jangan dipanjang-panjangkan!). Pilih hanya elemen yang paling relevan.

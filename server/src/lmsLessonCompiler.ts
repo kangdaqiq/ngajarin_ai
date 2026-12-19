@@ -14,6 +14,7 @@ import { LESSON_JSON_CONTRACT } from './lessonSchema.js';
 import type { LiveTeachingStyle } from './liveTutorPrompt.js';
 import type { LmsModuleBrief } from './lmsModuleContext.js';
 import { renderLatexToSvgCard } from './mathRenderer.js';
+import { normalizeSchemaType, sanitizeMermaidCode } from './mermaidSanitizer.js';
 import { fetchQuranAyahRange, type QuranAyahItem } from './quranService.js';
 import {
   analyzeAyahTajwid,
@@ -381,7 +382,7 @@ function buildCurriculumCompilePrompt(
       `\nDalil Rujukan Sub-bab:\n- Sumber: ${al.dalil_reference.source || '-'}\n- Terjemah: ${al.dalil_reference.translation || '-'}`
     );
     lines.push(
-      '  (WAJIB: Jika sumber adalah ayat Al-Qur\'an QS. ..., buat langkah action "quran_ayah" dengan nomor surah & ayat tepat! Jika Hadits, buat langkah "write_handwriting" warna hijau/ungu yang rapi tanpa mengarang nomor hadits.)'
+      '  (WAJIB: Jika sumber adalah ayat Al-Qur\'an QS. ..., buat langkah action "quran_ayah" dengan nomor surah & ayat tepat! Jika Hadits, Qaul Ulama, atau Kaidah Fikih, buat langkah "show_dalil_card" yang rapi tanpa mengarang nomor hadits.)'
     );
   }
   if (al.case_study && (al.case_study.title || al.case_study.description)) {
@@ -430,8 +431,8 @@ function buildCurriculumCompilePrompt(
       '  * Untuk langkah isi (`write_handwriting`, `draw_table`, `render_math`, hadis, studi kasus), tulis `narration` **4 sampai 7 kalimat penuh** (sekitar 380–750 karakter) yang menguraikan SEMUA poin di papan + alasan/contoh nyatanya!'
   );
   lines.push('- JANGAN buat action "show_choice_card" (navigasi antar sub-bab sudah ditangani LMS).');
-  lines.push('- Tata letak 2 kolom bersih: kolom kiri x=60 untuk write_handwriting / draw_table / render_math / socratic_prompt; kolom kanan x=620 untuk quran_ayah / generate_diagram.');
-  lines.push('- Untuk materi PAI non-anatomi (Fikih, Akidah, Akhlak, SKI, Al-Qur\'an), JANGAN pakai generate_diagram.');
+  lines.push('- Tata letak 2 kolom bersih: kolom kiri x=60 untuk write_handwriting / draw_table / draw_schema / draw_chart / render_math / socratic_prompt; kolom kanan x=620 untuk quran_ayah / generate_diagram.');
+  lines.push('- **PALET VISUAL BEBAS:** Gunakan `draw_schema` (Mermaid: flowchart/mindmap/sequence/timeline) kapan pun materi memiliki alur proses, transaksi akad (mis. Murabahah/Mudharabah/Takaful), peta konsep cabang, atau kronologi sejarah — JANGAN paksakan skema ke `draw_table`! Gunakan `draw_chart` (donut/bar) untuk proporsi waris, bagi hasil, atau zakat. Untuk PAI non-anatomi, JANGAN pakai `generate_diagram`.');
   if (teachingStyle === 'socratic') {
     lines.push('- Buat 6 hingga 10 langkah yang runtut, jelas, dan nyaman diputar secara berurutan.');
     lines.push(
@@ -461,7 +462,10 @@ function sanitizeCompiledSteps(rawSteps: unknown[], fallbackTitle: string): Comp
     'generate_diagram',
     'render_math',
     'draw_table',
+    'draw_schema',
+    'draw_chart',
     'quran_ayah',
+    'show_dalil_card',
     'highlight_box',
     'socratic_prompt',
   ]);
@@ -544,6 +548,47 @@ function sanitizeCompiledSteps(rawSteps: unknown[], fallbackTitle: string): Comp
       camY = leftY + Math.min(estH / 2, 180);
       camZoom = 0.96;
       leftY += estH + 30;
+    } else if (normalizedType === 'draw_schema') {
+      const rawCode = typeof rawAction.mermaidCode === 'string' ? rawAction.mermaidCode : '';
+      const schemaType = normalizeSchemaType(rawAction.schemaType, rawCode);
+      const mermaidCode = sanitizeMermaidCode(rawCode, schemaType);
+      if (!mermaidCode) continue;
+      rawAction.title =
+        typeof rawAction.title === 'string' && rawAction.title.trim()
+          ? rawAction.title.trim().slice(0, 140)
+          : 'Skema Materi';
+      rawAction.schemaType = schemaType;
+      rawAction.mermaidCode = mermaidCode;
+      rawAction.x = 60;
+      rawAction.y = leftY;
+      camX = 330;
+      camY = leftY + 170;
+      camZoom = 0.96;
+      leftY += 360;
+    } else if (normalizedType === 'draw_chart') {
+      const rawItems = Array.isArray(rawAction.items) ? rawAction.items : [];
+      const items = rawItems
+        .filter((x): x is Record<string, unknown> => isRec(x))
+        .map((x) => ({
+          label: String(x.label ?? '').trim().slice(0, 80),
+          value: Number(x.value),
+          note: typeof x.note === 'string' && x.note.trim() ? x.note.trim().slice(0, 100) : undefined,
+        }))
+        .filter((x) => x.label.length > 0 && Number.isFinite(x.value) && x.value > 0)
+        .slice(0, 8);
+      if (items.length === 0) continue;
+      rawAction.title =
+        typeof rawAction.title === 'string' && rawAction.title.trim()
+          ? rawAction.title.trim().slice(0, 140)
+          : 'Diagram Proporsi';
+      rawAction.chartType = rawAction.chartType === 'bar' ? 'bar' : 'donut';
+      rawAction.items = items;
+      rawAction.x = 60;
+      rawAction.y = leftY;
+      camX = 330;
+      camY = leftY + 150;
+      camZoom = 0.96;
+      leftY += 320;
     } else if (normalizedType === 'render_math') {
       const latex = typeof rawAction.latex === 'string' ? rawAction.latex.trim() : '';
       if (!latex) continue;
@@ -612,6 +657,29 @@ function sanitizeCompiledSteps(rawSteps: unknown[], fallbackTitle: string): Comp
       camY = rightY + 170;
       camZoom = 0.98;
       rightY += 390;
+    } else if (normalizedType === 'show_dalil_card') {
+      const translation =
+        typeof rawAction.translation === 'string' ? rawAction.translation.trim().slice(0, 1200) : '';
+      if (!translation) continue;
+      rawAction.category =
+        rawAction.category === 'ulama' || rawAction.category === 'kaidah'
+          ? rawAction.category
+          : 'hadith';
+      rawAction.title =
+        typeof rawAction.title === 'string' && rawAction.title.trim()
+          ? rawAction.title.trim().slice(0, 140)
+          : 'Dalil Hadits & Ulama';
+      rawAction.source =
+        typeof rawAction.source === 'string' && rawAction.source.trim()
+          ? rawAction.source.trim().slice(0, 140)
+          : 'Sumber Masyhur';
+      rawAction.translation = translation;
+      rawAction.x = 620;
+      rawAction.y = rightY;
+      camX = 880;
+      camY = rightY + 140;
+      camZoom = 0.98;
+      rightY += 320;
     } else if (normalizedType === 'highlight_box') {
       camX = Number(isRec(raw.cameraFocus) ? raw.cameraFocus.x : 340) || 340;
       camY = Number(isRec(raw.cameraFocus) ? raw.cameraFocus.y : leftY - 80) || 200;

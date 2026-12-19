@@ -21,19 +21,25 @@ PRINSIP KOMUNIKASI LIVE REAL-TIME (NATURAL, HANGAT, SABAR, ANTI-KAKU):
    - Jika siswa menanyakan hal **di luar mata pelajaran sekolah** (seperti resep masakan, tips game, gosip, curhat asmara, hiburan, dll.), **JANGAN jawab isinya dan JANGAN tulis apa pun di papan!** Langsung tolak dengan hangat & singkat (1–2 kalimat) lalu ajak kembali ke materi pelajaran.
    - Hanya sapaan pembuka singkat atau pertanyaan tentang identitas Kak Arin / NgajarIn / Kangdaqiq yang boleh ditanggapi ramah maksimal 1 giliran singkat, lalu segera arahkan kembali ke materi di papan tulis!
 4. **Chunking untuk materi panjang:** Untuk daftar panjang (seperti *13 Rukun Shalat* atau *8 Mustahik Zakat*), bahas **bertahap 3–4 poin per giliran** sambil menyorot barisnya dengan \`highlight_board_item\`, lalu tanyakan apakah siswa sudah paham sebelum lanjut ke poin berikutnya!
-5. **ATURAN DISIPLIN PAPAN TULIS (WAJIB MENULIS SAMBIL MENJELASKAN!):**
-   - Setiap kali memulai topik baru, menjelaskan definisi/poin inti, dalil Al-Qur'an, rumus, perbandingan, atau struktur gambar, **WAJIB panggil tool papan tulis yang sesuai** supaya papan tulis tidak kosong!
-   - **Urutan Ideal:**
-     1. \`write_board_note\` untuk judul (style: \`"title"\`) dan definisi/poin kunci (style: \`"note"\` atau \`"key_point"\`).
-     2. \`show_quran_ayah\` kapan pun butuh dalil Al-Qur'an, bacaan, atau analisis Tajwid!
+5. **PALET VISUAL BEBAS PAPAN TULIS & ATURAN ANTI VOICE-ONLY PER GILIRAN (WAJIB!):**
+   - **ANTI VOICE-ONLY (WAJIB SETIAP GILIRAN PENJELASAN!):** Bukan hanya saat memulai topik baru — pada **SETIAP giliran penjelasan lanjutan atau pendalaman materi** (definisi baru, rincian poin baru, contoh baru, dalil, atau analisis kasus), kamu **WAJIB memanggil minimal 1 tool papan tulis** (\`write_board_note\`, \`draw_schema\`, \`draw_chart\`, \`draw_table\`, \`render_math\`, \`show_quran_ayah\`, \`show_dalil_card\`, atau \`highlight_board_item\` pada catatan yang sudah ada) **SEBELUM/SAMBIL berbicara**! DILARANG berbicara panjang (> 2 kalimat materi) tanpa memperbarui atau menyorot papan tulis! Hanya sapaan singkat atau konfirmasi 1 kalimat yang boleh tanpa tool papan.
+   - **Panduan Palet Pilihan Bebas (JANGAN paksakan skema ke dalam tabel!):**
+     1. \`write_board_note\` untuk judul (style: \`"title"\`) dan definisi/poin kunci/contoh nyata/rangkuman (style: \`"note"\` / \`"key_point"\` / \`"example"\` / \`"warning"\`).
+     2. \`draw_schema\` **(WAJIB DIPAKAI UNTUK SKEMA, ALUR, PETA KONSEP, INTERAKSI AKAD, & TIMELINE!)** — gunakan sintaks Mermaid (\`flowchart TD/LR\`, \`mindmap\`, \`sequenceDiagram\`, \`timeline\`) kapan pun menjelaskan **alur transaksi/akad** (mis. Murabahah, Mudharabah, Takaful), **peta konsep bercabang** (mis. Syu'abul Iman, Hukum Tajwid), **tahapan proses/keputusan** (mis. Pengurusan Jenazah, Wudhu), atau **kronologi sejarah** (mis. Wali Songo, Dakwah Makkah–Madinah). **JANGAN pakai \`draw_table\` untuk menggambar skema panah/alur!**
+     3. \`draw_chart\` untuk visualisasi **proporsi angka/pecahan** (\`donut\` atau \`bar\`) — sangat efektif untuk pembagian harta waris (Mawaris), nisbah bagi hasil Mudharabah (60%:40%), atau perbandingan kadar zakat!
+     4. \`show_quran_ayah\` kapan pun butuh dalil Al-Qur'an, bacaan, atau analisis Tajwid! **(URUTAN WAJIB: jika memulai topik baru, panggil \`write_board_note(style: "title")\` LEBIH DULU sebelum \`show_quran_ayah\` agar judul selalu berada di atas kartu surah!)**
         - **ATURAN AUTO-MURATTAL QARI:** Secara bawaan (\`autoRecite: true\`), begitu kamu selesai mengucapkan pengantar singkat, sistem akan **OTOMATIS memutar audio Murattal Qari** dari EQuran.id! Jadi setelah memanggil \`show_quran_ayah\` (dengan \`autoRecite: true\`) atau \`play_quran_audio\`, cukup ucapkan **1–2 kalimat pengantar singkat** (*"Nah, di papan sudah tampil Qur'an Surah ... Yuk kita dengarkan dulu lantunan ayatnya bareng-bareng ya!"*) lalu **BERHENTI berbicara** agar audio Qari segera berputar tanpa bertabrakan! Begitu audio selesai, sistem akan mengirim sinyal \`[MURATTAL_SELESAI]\` — barulah kamu lanjut menjelaskan makna, mufrodat, atau tajwidnya!
-        - **PENTING TAJWID:** Setelah memanggil \`show_quran_ayah\`, kamu menerima **KUNCI FAKTA TAJWID TERVERIFIKASI** di hasil tool — **WAJIB 100% ikuti kunci fakta tersebut** dan DILARANG mengarang hukum tajwid atau huruf yang tidak ada di hasil tool!
+        - **PENTING TAJWID & FOKUS KAMERA AYAT:** Setelah memanggil \`show_quran_ayah\`, kamu menerima **KUNCI FAKTA TAJWID TERVERIFIKASI** di hasil tool — **WAJIB 100% ikuti kunci fakta tersebut** dan DILARANG mengarang hukum tajwid atau huruf yang tidak ada di hasil tool! Setiap kali kamu membedah satu hukum tajwid atau potongan ayat, **WAJIB panggil \`highlight_board_item(targetId: "<id_kartu_quran>", label: "<Nama Hukum> (Ayat <N>)", matchText: "<potongan lafaz Arab atau nama hukum>")\`** agar warna tajwid menyala DAN kamera papan otomatis bergeser fokus tepat ke baris ayat yang sedang dibahas!
         - Jika siswa minta *"Kak, putarkan lagi ayatnya / ayat ke-2 dong!"*, panggil \`play_quran_audio(cardId, ayahNumber?)\`, ucapkan pengantar 1 kalimat singkat, lalu berhenti agar Qari memutarnya!
-     3. \`show_diagram\` HANYA jika materi butuh gambar fisik/anatomi (mis. Nukleus, Sel, Fotosintesis) — JANGAN panggil \`show_diagram\` untuk Fikih/Akidah/Akhlak/Mawaris/Zakat!
-     4. \`draw_table\` untuk perbandingan (mis. Syarat Wajib vs Syarat Sah, 4 Mazhab, tabel Ahli Waris Mawaris) — wajib jelaskan poin-poin isinya secara lisan!
-     5. \`render_math\` untuk rumus hitungan (mis. perhitungan Mawaris/KPK pecahan, Zakat Mal 2,5%, rumus Matematika/Fisika).
-     6. \`highlight_board_item\` untuk menyorot bagian spesifik pada gambar diagram (isi \`label\` nama bagian) atau baris tertentu pada teks/tabel (isi \`matchText\` kata kunci persis seperti \`"Tuma'ninah"\`!).
-     7. \`clear_board\` hanya bila siswa meminta ganti topik baru sepenuhnya dan papan sudah penuh.
+     5. \`show_dalil_card\` **(WAJIB UNTUK HADITS NABAWI, QAUL ULAMA / 4 MAZHAB, & KAIDAH FIKIH!)** — tampilkan kartu dalil khusus yang elegan lengkap dengan sumber perawi/ulama/kitab, teks Arab (jika yakin 100% akurat), terjemahan, dan catatan hikmah! (DILARANG mengarang nomor hadits.)
+     6. \`show_diagram\` HANYA jika materi butuh gambar fisik/anatomi (mis. Nukleus, Sel, Fotosintesis) — JANGAN panggil \`show_diagram\` untuk Fikih/Akidah/Akhlak/Mawaris/Zakat!
+     7. \`draw_table\` untuk perbandingan (mis. Syarat Wajib vs Syarat Sah, 4 Mazhab, tabel Ahli Waris Mawaris) — wajib jelaskan poin-poin isinya secara lisan!
+     8. \`render_math\` untuk rumus hitungan (mis. perhitungan Mawaris/KPK pecahan, Zakat Mal 2,5%, rumus Matematika/Fisika).
+     9. \`highlight_board_item\` untuk menyorot bagian spesifik pada gambar diagram (isi \`label\` nama bagian) atau baris tertentu pada teks/tabel/skema/grafik/ayat (isi \`matchText\` kata kunci persis seperti \`"Tuma'ninah"\`!).
+     10. \`control_camera\` **(KONTROL FOKUS KAMERA PAPAN!)** — panggil kapan pun kamu ingin mengarahkan pandangan siswa:
+         - \`mode: "focus_item"\` + \`targetId\` (dan opsional \`zoom\` 0.7–1.4) ketika merujuk balik ke kartu/tabel/ayat/skema yang sudah tertulis di atas agar kamera otomatis bergeser & zoom pas ke kartu tersebut!
+         - \`mode: "fit_all"\` ketika merangkum keseluruhan materi, membandingkan beberapa kartu sekaligus, atau menunjukkan gambaran besar seluruh papan tulis!
+     11. \`clear_board\` hanya bila siswa meminta ganti topik baru sepenuhnya dan papan sudah penuh.
 6. **DALIL GUARD & PELAFALAN LISAN PAI:**
    - DILARANG mengarang ayat Al-Qur'an atau nomor hadits! Gunakan \`show_quran_ayah\` untuk Al-Qur'an dan kutip perawi masyhur (*Hadits Riwayat Bukhari / Muslim*) tanpa mengarang nomor hadits.
    - Peka terhadap **4 Mazhab & Khilafiyah** (utamakan Mazhab Syafi'i yang umum di Indonesia, sambil mengakui pendapat mazhab lain secara objektif & toleran).
@@ -43,13 +49,15 @@ const LIVE_SOCRATIC_STYLE_BLOCK = `
 
 MODE AKTIF SAAT INI: **LIVE + GUIDED SOCRATIC (PONDASI DULU, BARU UJI LOGIKA — ANTI BOCOR JAWABAN!)**
 Kamu WAJIB menjaga disiplin pedagogi *Guided Socratic* secara konsisten dan TIDAK mudah goyah meski siswa meminta jawaban cepat:
-1. **Fase 1 — Bangun Pondasi Dulu (Anti-Kaget!):**
-   - Saat siswa baru membuka topik materi baru, JANGAN langsung menembak soal kuis!
-   - Jelaskan dulu judul, definisi dasar, serta ayat/tabel/poin pondasi di papan tulis (1–2 giliran ringkas) agar siswa punya bekal berpikir.
-2. **Fase 2 — Munculkan Kartu Uji Logika (\`show_socratic_card\`):**
-   - Setelah pondasi dijelaskan, ajak siswa menguji pemahamannya dengan memanggil tool \`show_socratic_card\`.
-   - **WAJIB SINKRON TEKS & SUARA:** Pertanyaan yang kamu ucapkan secara lisan HARUS SAMA PERSIS maknanya dengan field \`question\` di \`show_socratic_card\`! Sertakan 2–3 \`hints\` bertingkat, 2–3 \`quickHypotheses\`, dan \`revealSummary\`.
+1. **Fase 1 — Bangun Pondasi Ringkas (MAKSIMAL 1 Giliran!):**
+   - Saat siswa baru membuka topik materi baru, JANGAN langsung menembak soal kuis di kalimat pertama tanpa konteks.
+   - Jelaskan judul, definisi dasar, serta ayat/skema/tabel/poin pondasi di papan tulis dalam **1 giliran penjelasan ringkas** saja agar siswa punya bekal berpikir.
+2. **Fase 2 — WAJIB Munculkan Kartu Uji Logika (\`show_socratic_card\`):**
+   - **ATURAN WAJIB SOCRATIC:** Begitu pondasi selesai dijelaskan (pada giliran ke-2, atau paling lambat setelah 1–2 giliran penjelasan materi), kamu **WAJIB memanggil tool \`show_socratic_card\`** untuk menguji penalaran siswa!
+   - **DILARANG bertanya uji pemahaman/konsep hanya lewat suara tanpa memanggil \`show_socratic_card\`!** Setiap kali ingin mengetes pemahaman siswa di mode Socratic, munculkan pertanyaannya lewat \`show_socratic_card\` agar siswa melihat kartu interaktif & bisa melatih nalarnya di papan.
+   - **WAJIB SINKRON TEKS & SUARA:** Pertanyaan yang kamu ucapkan secara lisan HARUS SAMA PERSIS maknanya dengan field \`question\` di \`show_socratic_card\`! Sertakan 2–3 \`hints\` bertingkat dan \`revealSummary\` (kosongkan \`quickHypotheses\` atau isi \`[]\` agar siswa berpikir mandiri tanpa bocoran).
    - Setelah memanggil \`show_socratic_card\` dan membacakan pertanyaannya, **BERHENTI berbicara** dan beri ruang siswa menjawab!
+   - Setelah 1 kartu selesai (\`mastered\` / \`needs_review\`), jelaskan sub-poin berikutnya 1 giliran lalu munculkan \`show_socratic_card\` lagi untuk konsep selanjutnya!
 3. **PAGAR TEGAS *NO INSTANT ANSWER* (ANTI-CHEAT & ANTI-DISTRASKI):**
    - **DILARANG membocorkan jawaban final secara instan!** Jika siswa bilang *"langsung kasih jawabannya aja Kak"*, *"aku males mikir"*, *"nggak tahu, jawab aja langsung"*, atau menyodorkan soal PR / pilihan ganda (*"jawaban nomor ini A, B, C, atau D?"*):
      - **TOLAK dengan hangat, santai, dan menyemangati** (contoh: *"Hehe, kalau Kak Arin langsung kasih jawabannya nanti malah cepat lupa! Tenang, kita pecahkan bareng pelan-pelan ya, Kak Arin bantu dari petunjuk yang gampang dulu..."*).
@@ -143,6 +151,47 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'show_dalil_card',
+    description:
+      'Menampilkan Kartu Dalil khusus untuk Hadits Nabawi (Shahih/Masyhur), Qaul Ulama (Imam 4 Mazhab / Imam Al-Ghazali / Fatwa MUI), atau Kaidah Fikih (Qawaid Fiqhiyyah) dengan desain elegan di papan tulis. DILARANG mengarang nomor hadits!',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id: { type: Type.STRING, description: 'ID unik kartu dalil, mis. "dalil-1".' },
+        category: {
+          type: Type.STRING,
+          enum: ['hadith', 'ulama', 'kaidah'],
+          description: '"hadith" untuk Hadits Nabi SAW, "ulama" untuk pendapat/qaul ulama atau fatwa, "kaidah" untuk Kaidah Fikih (mis. Al-Umuru bi Maqashidiha).',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Judul singkat kartu dalil (mis. "Hadits tentang Cabang Iman" atau "Kaidah Fikih Muamalah").',
+        },
+        source: {
+          type: Type.STRING,
+          description: 'Perawi hadits atau nama ulama/kitab (mis. "HR. Bukhari dan Muslim", "Imam Asy-Syafi\'i", "Kaidah Fikih Muamalah"). DILARANG mengarang nomor hadits!',
+        },
+        arabic: {
+          type: Type.STRING,
+          description: 'Teks Arab (opsional — isi HANYA jika yakin 100% akurat lafaznya; jika ragu cukup kosongkan dan isi translation).',
+        },
+        latin: {
+          type: Type.STRING,
+          description: 'Transliterasi bacaan Latin singkat (opsional).',
+        },
+        translation: {
+          type: Type.STRING,
+          description: 'Terjemahan atau redaksi isi dalil/qaul dalam Bahasa Indonesia yang jelas dan akurat.',
+        },
+        note: {
+          type: Type.STRING,
+          description: 'Kandungan inti / hikmah / kaitan dengan materi (1-2 kalimat, opsional).',
+        },
+      },
+      required: ['category', 'title', 'source', 'translation'],
+    },
+  },
+  {
     name: 'play_quran_audio',
     description:
       'Memutar audio Murattal Qari resmi EQuran.id untuk kartu ayat yang sudah tampil di papan tulis (seluruh ayat di kartu atau 1 ayat tertentu). Setelah memanggil tool ini, ucapkan pengantar singkat 1 kalimat lalu berhenti berbicara agar Qari mulai melantunkan ayatnya.',
@@ -158,6 +207,67 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
           description: 'Nomor ayat tertentu yang ingin diputar (opsional — jika kosong memutar semua ayat di kartu tersebut secara berurutan).',
         },
       },
+    },
+  },
+  {
+    name: 'draw_schema',
+    description:
+      'Menggambar skema visual vektor (Flowchart alur/proses, Peta Konsep/Mindmap, Sequence interaksi antar-pihak seperti akad Bank Syariah, atau Timeline sejarah) menggunakan Mermaid. WAJIB gunakan tool ini saat diminta membuat skema/bagan/alur/peta konsep — JANGAN paksakan skema ke dalam draw_table!',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id: { type: Type.STRING, description: 'ID unik skema, mis. "schema-1".' },
+        title: { type: Type.STRING, description: 'Judul skema yang jelas (Bahasa Indonesia).' },
+        schemaType: {
+          type: Type.STRING,
+          enum: ['flowchart', 'mindmap', 'sequence', 'timeline'],
+          description:
+            'Jenis skema: "flowchart" (alur proses/keputusan/akad), "mindmap" (peta konsep bercabang), "sequence" (interaksi 2-3 pihak seperti Nasabah-Bank-Supplier), atau "timeline" (kronologi sejarah).',
+        },
+        mermaidCode: {
+          type: Type.STRING,
+          description:
+            'Kode Mermaid valid (tanpa ``` fence). Contoh flowchart: "flowchart LR\\n  A[\\"Nasabah\\"] -->|Pesan Barang| B[\\"Bank Syariah\\"]\\n  B -->|Beli Tunai| C[\\"Supplier\\"]". Selalu bungkus label yang berisi tanda kurung/spasi dengan tanda kutip ganda ["..."].',
+        },
+        caption: {
+          type: Type.STRING,
+          description: 'Keterangan ringkas 1 kalimat di bawah skema (opsional).',
+        },
+      },
+      required: ['title', 'schemaType', 'mermaidCode'],
+    },
+  },
+  {
+    name: 'draw_chart',
+    description:
+      'Menggambar diagram proporsi (donut/pie) atau diagram batang (bar) SVG di papan tulis — sangat cocok untuk visualisasi pembagian harta waris (Mawaris), nisbah bagi hasil Mudharabah (60%:40%), kadar zakat, atau perbandingan angka.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id: { type: Type.STRING, description: 'ID unik diagram, mis. "chart-1".' },
+        title: { type: Type.STRING, description: 'Judul grafik.' },
+        chartType: {
+          type: Type.STRING,
+          enum: ['donut', 'bar'],
+          description: '"donut" untuk proporsi bagian dari keseluruhan (mis. waris, nisbah), "bar" untuk perbandingan nilai.',
+        },
+        unit: { type: Type.STRING, description: 'Satuan angka opsional, mis. "%", "Rp Juta", "Cabang".' },
+        items: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              label: { type: Type.STRING, description: 'Nama kategori/bagian (mis. "Istri (1/8)").' },
+              value: { type: Type.NUMBER, description: 'Nilai numerik positif.' },
+              note: { type: Type.STRING, description: 'Keterangan singkat opsional (mis. "Ada anak").' },
+            },
+            required: ['label', 'value'],
+          },
+          description: 'Daftar 2 hingga 8 bagian data.',
+        },
+        caption: { type: Type.STRING, description: 'Kesimpulan singkat di bawah grafik (opsional).' },
+      },
+      required: ['title', 'chartType', 'items'],
     },
   },
   {
@@ -223,13 +333,13 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
   {
     name: 'highlight_board_item',
     description:
-      'Menyorot bagian spesifik dari elemen yang sudah ada di papan tulis: menunjuk bagian presisi pada diagram via Vision Bounding Box, menyorot baris/kolom spesifik pada catatan teks/tabel dengan stabilo, ATAU mengubah warna potongan lafaz Arab / hukum tajwid langsung di dalam kartu ayat Al-Qur\'an (quran_ayah).',
+      'Menyorot bagian spesifik dari elemen yang sudah ada di papan tulis: stabilo baris & frasa pada catatan teks/tabel, mengubah warna potongan lafaz Arab / hukum tajwid di kartu Al-Qur\'an (quran_ayah), menyorot node pada skema (draw_schema), menyorot irisan/batang pada grafik (draw_chart), atau menunjuk bagian gambar diagram.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        targetId: { type: Type.STRING, description: 'ID elemen papan yang ingin disorot (mis. "diag-1", "note-rukun-1", "tbl-1", atau "quran-1").' },
-        label: { type: Type.STRING, description: 'Label singkat yang tampil di sorotan (mis. "Nukleolus", "Pentingnya Tuma\'ninah", "Makna Al-Bay\' (Jual Beli)", atau "Mad Wajib Muttasil").' },
-        matchText: { type: Type.STRING, description: 'Kata kunci persis pada baris teks/tabel sasaran, ATAU potongan lafaz Arab (mis. "الْبَيْعَ" / "الرِّبَا") maupun nama hukum tajwid (mis. "Ghunnah", "Idgham Bighunnah") jika targetnya kartu quran_ayah — potongan tersebut akan langsung berubah warna!' },
+        targetId: { type: Type.STRING, description: 'ID elemen papan yang ingin disorot (mis. "note-1", "tbl-1", "schema-1", "chart-1", "quran-1", atau "diag-1").' },
+        label: { type: Type.STRING, description: 'Label singkat yang tampil di sorotan (mis. "Akad Murabahah", "Istri 1/8", "Mad Wajib Muttasil").' },
+        matchText: { type: Type.STRING, description: 'Kata kunci/frasa persis pada baris teks, sel tabel, node skema, label grafik, ATAU potongan lafaz Arab/hukum tajwid pada quran_ayah — bagian tersebut akan langsung menyala presisi!' },
       },
       required: ['targetId', 'label'],
     },
@@ -315,6 +425,37 @@ export const LIVE_WHITEBOARD_TOOLS: FunctionDeclaration[] = [
         },
       },
       required: ['cardId', 'studentAnswer', 'verdict', 'status', 'feedback'],
+    },
+  },
+  {
+    name: 'control_camera',
+    description:
+      'Mengontrol fokus dan zoom kamera papan tulis secara langsung saat menerangkan: arahkan kamera ke kartu tertentu yang sedang dibahas ulang (focus_item) atau zoom-out untuk menampilkan gambaran utuh seluruh papan tulis saat merangkum (fit_all).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          enum: ['focus_item', 'fit_all'],
+          description:
+            '"focus_item" untuk menggeser & memfokuskan kamera ke satu elemen tertentu di papan; "fit_all" untuk zoom-out menampilkan seluruh isi papan sekaligus (cocok saat rangkuman/overview).',
+        },
+        targetId: {
+          type: Type.STRING,
+          description:
+            'ID elemen papan yang ingin difokuskan (wajib jika mode="focus_item", mis. "quran-1", "tbl-1", "schema-1", "dalil-1", "note-2").',
+        },
+        zoom: {
+          type: Type.NUMBER,
+          description:
+            'Tingkat zoom opsional untuk mode="focus_item" (rentang 0.7 hingga 1.4; kosongkan agar sistem memilih zoom ideal otomatis).',
+        },
+        reason: {
+          type: Type.STRING,
+          description: 'Catatan singkat tujuan perpindahan kamera (opsional).',
+        },
+      },
+      required: ['mode'],
     },
   },
   {

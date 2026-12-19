@@ -13,8 +13,13 @@ import {
 } from '../utils/textHighlightMatcher';
 import type {
   ActiveHighlightBox,
+  BoardChartType,
   CameraFocus,
   CanvasBoardItem,
+  ChartCanvasItem,
+  ChartDataEntry,
+  DalilCanvasItem,
+  DalilCardCategory,
   DiagramCanvasItem,
   DiagramPartAnchor,
   HandwritingCanvasItem,
@@ -24,6 +29,8 @@ import type {
   QuranAyahEntry,
   QuranMufrodatItem,
   QuranTajwidHighlight,
+  SchemaCanvasItem,
+  SchemaDiagramType,
   SocraticCardCanvasItem,
   SocraticPromptType,
   StudentBoardSelection,
@@ -32,6 +39,7 @@ import type {
   TeachingStyle,
   ThinkingVerdict,
 } from '../types/lesson';
+import { normalizeBoardNewlines } from '../utils/boardHighlightMatcher';
 
 export type LiveTutorStatus =
   | 'idle'
@@ -66,6 +74,17 @@ type LiveBoardActionPayload =
       autoRecite?: boolean;
     }
   | {
+      kind: 'show_dalil_card';
+      id: string;
+      category: DalilCardCategory;
+      title: string;
+      source: string;
+      arabic?: string;
+      latin?: string;
+      translation: string;
+      note?: string;
+    }
+  | {
       kind: 'play_quran_audio';
       cardId?: string;
       ayahNumber?: number;
@@ -76,6 +95,23 @@ type LiveBoardActionPayload =
       title: string;
       headers: string[];
       rows: string[][];
+    }
+  | {
+      kind: 'draw_schema';
+      id: string;
+      title: string;
+      schemaType: SchemaDiagramType;
+      mermaidCode: string;
+      caption?: string;
+    }
+  | {
+      kind: 'draw_chart';
+      id: string;
+      title: string;
+      chartType: BoardChartType;
+      unit?: string;
+      items: ChartDataEntry[];
+      caption?: string;
     }
   | {
       kind: 'render_math';
@@ -123,6 +159,12 @@ type LiveBoardActionPayload =
       feedback: string;
       probingQuestion?: string;
       takeaway?: string;
+    }
+  | {
+      kind: 'control_camera';
+      mode: 'focus_item' | 'fit_all';
+      targetId?: string;
+      zoom?: number;
     }
   | {
       kind: 'clear_board';
@@ -324,6 +366,184 @@ function measureMatchedChildRangeRect(
   };
 }
 
+function stripArabicHarakatSimple(input: string): string {
+  return input
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function detectAyahNumberForHighlight(
+  item: QuranAyahCanvasItem,
+  matchText?: string,
+  label?: string
+): number | null {
+  if (item.ayahs.length === 0) return null;
+  if (item.ayahs.length === 1) return item.ayahs[0]!.number;
+
+  const combined = `${label ?? ''} ${matchText ?? ''}`.trim();
+  const lower = combined.toLowerCase();
+
+  // 1. Explicit ayah number mention ("ayat 2", "ayat ke-3", "ayat pertama", etc.)
+  const explicitMatch = lower.match(/ayat\s*(?:ke-?)?\s*(\d+)/);
+  if (explicitMatch?.[1]) {
+    const num = Number(explicitMatch[1]);
+    if (item.ayahs.some((a) => a.number === num)) return num;
+  }
+  const ordinalMap: Array<[RegExp, number]> = [
+    [/\bayat\s+(pertama|kesatu|satu)\b/, 1],
+    [/\bayat\s+(kedua|dua)\b/, 2],
+    [/\bayat\s+(ketiga|tiga)\b/, 3],
+    [/\bayat\s+(keempat|empat)\b/, 4],
+    [/\bayat\s+(kelima|lima)\b/, 5],
+  ];
+  for (const [re, ord] of ordinalMap) {
+    if (re.test(lower)) {
+      const byIdx = item.ayahs[ord - 1]?.number;
+      const byNum = item.ayahs.find((a) => a.number === ord)?.number;
+      if (byNum !== undefined) return byNum;
+      if (byIdx !== undefined) return byIdx;
+    }
+  }
+
+  const strippedQuery = stripArabicHarakatSimple(matchText || label || '');
+
+  // 2. Match against verified tajwid highlights on this card
+  if (item.tajwidHighlights && item.tajwidHighlights.length > 0 && combined) {
+    for (const hl of item.tajwidHighlights) {
+      const ruleLower = hl.ruleName.toLowerCase();
+      const snippetStripped = stripArabicHarakatSimple(hl.arabicSnippet);
+      if (
+        (strippedQuery && snippetStripped && (snippetStripped.includes(strippedQuery) || strippedQuery.includes(snippetStripped))) ||
+        (lower && ruleLower && (lower.includes(ruleLower) || ruleLower.includes(lower)))
+      ) {
+        if (item.ayahs.some((a) => a.number === hl.ayahNumber)) {
+          return hl.ayahNumber;
+        }
+      }
+    }
+  }
+
+  // 3. Match Arabic phrase directly inside ayah text
+  if (strippedQuery && /[\u0600-\u06FF]/.test(strippedQuery)) {
+    for (const ay of item.ayahs) {
+      if (stripArabicHarakatSimple(ay.arabic).includes(strippedQuery)) {
+        return ay.number;
+      }
+    }
+  }
+
+  // 4. Match Latin/Indonesian translation phrase
+  if (lower.length >= 4) {
+    for (const ay of item.ayahs) {
+      if (ay.translation.toLowerCase().includes(lower)) {
+        return ay.number;
+      }
+    }
+  }
+
+  return item.ayahs[0]!.number;
+}
+
+function measureQuranAyahRowRect(
+  item: QuranAyahCanvasItem,
+  matchText?: string,
+  label?: string
+): { targetX: number; targetY: number; width: number; height: number } | null {
+  if (typeof document === 'undefined') return null;
+  const ayahNumber = detectAyahNumberForHighlight(item, matchText, label);
+  if (ayahNumber === null) return null;
+
+  const escapedId =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(item.id)
+      : item.id.replace(/["\\]/g, '\\$&');
+  const cardEl = document.querySelector<HTMLElement>(`[data-board-item-id="${escapedId}"]`);
+  if (!cardEl) return null;
+
+  const key = `${item.id}:${ayahNumber}`;
+  const escapedKey =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(key)
+      : key.replace(/["\\]/g, '\\$&');
+  const rowEl = cardEl.querySelector<HTMLElement>(`[data-quran-ayah-key="${escapedKey}"]`);
+  if (!rowEl) return null;
+
+  const cardRect = cardEl.getBoundingClientRect();
+  const rowRect = rowEl.getBoundingClientRect();
+  if (cardRect.width <= 0 || rowRect.height <= 0) return null;
+
+  const scaleX = cardEl.offsetWidth > 0 ? cardRect.width / cardEl.offsetWidth : 1;
+  const scaleY = cardEl.offsetHeight > 0 ? cardRect.height / cardEl.offsetHeight : 1;
+  const relTop = (rowRect.top - cardRect.top) / scaleY;
+  const relLeft = (rowRect.left - cardRect.left) / scaleX;
+  const relWidth = Math.max(rowEl.offsetWidth, cardEl.offsetWidth - 24);
+  const relHeight = rowEl.offsetHeight || rowRect.height / scaleY;
+
+  return {
+    targetX: Math.round(item.x + relLeft),
+    targetY: Math.round(item.y + relTop),
+    width: Math.max(260, Math.round(relWidth)),
+    height: Math.max(60, Math.round(relHeight)),
+  };
+}
+
+function buildCompactResumeSnapshot(
+  items: CanvasBoardItem[],
+  recentMessages: Array<{ role: 'student' | 'tutor'; content: string }>
+): {
+  boardItems: Array<Record<string, unknown>>;
+  recentMessages: Array<{ role: 'student' | 'tutor'; content: string }>;
+} {
+  const compactItems = items.slice(-14).map((it) => {
+    switch (it.kind) {
+      case 'handwriting':
+        return { id: it.id, kind: it.kind, text: it.text.slice(0, 140) };
+      case 'quran_ayah':
+        return {
+          id: it.id,
+          kind: it.kind,
+          surahNumber: it.surahNumber,
+          surahNameLatin: it.surahNameLatin,
+          startAyah: it.startAyah,
+          endAyah: it.endAyah,
+        };
+      case 'dalil_card':
+        return { id: it.id, kind: it.kind, title: it.title, source: it.source };
+      case 'schema':
+        return { id: it.id, kind: it.kind, title: it.title, schemaType: it.schemaType };
+      case 'chart':
+        return { id: it.id, kind: it.kind, title: it.title, chartType: it.chartType };
+      case 'table':
+        return { id: it.id, kind: it.kind, title: it.title };
+      case 'math_card':
+        return { id: it.id, kind: it.kind, title: it.title, latex: it.latex };
+      case 'diagram':
+        return { id: it.id, kind: it.kind, caption: it.caption };
+      case 'socratic_card':
+        return {
+          id: it.id,
+          kind: it.kind,
+          question: it.question.slice(0, 140),
+          isResolved: it.isResolved,
+          masteryStatus: it.masteryStatus,
+        };
+      default:
+        return { id: (it as { id?: string }).id ?? '', kind: (it as { kind?: string }).kind ?? '' };
+    }
+  });
+  return {
+    boardItems: compactItems,
+    recentMessages: recentMessages.slice(-14).map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 320),
+    })),
+  };
+}
+
 function estimateHandwritingHeight(text: string, fontSize: number): number {
   const rawLines = text.split('\n');
   let visualLines = 0;
@@ -349,6 +569,27 @@ function estimateItemBox(item: CanvasBoardItem): { x: number; y: number; w: numb
         y: item.y,
         w: 540,
         h: 96 + item.rows.length * 44,
+      };
+    case 'schema':
+      return {
+        x: item.x,
+        y: item.y,
+        w: 560,
+        h: 340,
+      };
+    case 'chart':
+      return {
+        x: item.x,
+        y: item.y,
+        w: 540,
+        h: 300,
+      };
+    case 'dalil_card':
+      return {
+        x: item.x,
+        y: item.y,
+        w: 520,
+        h: item.arabic ? 300 : 230,
       };
     case 'math_card':
       return {
@@ -481,6 +722,7 @@ export interface LiveWhiteboardTutorState {
   activeModel: string;
   aiSubtitle: string;
   userSubtitle: string;
+  recentMessages: Array<{ role: 'student' | 'tutor'; content: string }>;
   items: CanvasBoardItem[];
   activeSocraticCard: SocraticCardCanvasItem | null;
   highlightBox: ActiveHighlightBox | null;
@@ -535,6 +777,9 @@ export function useLiveWhiteboardTutor(
   const [activeModel, setActiveModel] = useState('');
   const [aiSubtitle, setAiSubtitle] = useState('');
   const [userSubtitle, setUserSubtitle] = useState('');
+  const [recentMessages, setRecentMessages] = useState<
+    Array<{ role: 'student' | 'tutor'; content: string }>
+  >([]);
   const [items, setItems] = useState<CanvasBoardItem[]>([]);
   const [highlightBox, setHighlightBox] = useState<ActiveHighlightBox | null>(null);
   const [studentSelection, setStudentSelection] = useState<StudentBoardSelection | null>(null);
@@ -568,6 +813,8 @@ export function useLiveWhiteboardTutor(
   const isAiTurnDoneRef = useRef(true);
   const micMutedRef = useRef(false);
   const aiSubtitleRef = useRef('');
+  const userSubtitleRef = useRef('');
+  const recentMessagesRef = useRef<Array<{ role: 'student' | 'tutor'; content: string }>>([]);
   const quranAudioRef = useRef<HTMLAudioElement | null>(null);
   const quranQueueRef = useRef<Array<{ cardId: string; ayahNumber: number; url: string }>>([]);
   const autoMutedForQuranRef = useRef(false);
@@ -589,6 +836,17 @@ export function useLiveWhiteboardTutor(
 
   const markLiveActivity = useCallback(() => {
     lastActivityAtRef.current = Date.now();
+  }, []);
+
+  const pushLocalMessage = useCallback((role: 'student' | 'tutor', rawContent: string) => {
+    const content = rawContent.trim();
+    if (!content || /^\[SISTEM_|^\[MURATTAL_|^\[PENGINGAT_/i.test(content)) return;
+    const prev = recentMessagesRef.current;
+    const last = prev[prev.length - 1];
+    if (last && last.role === role && last.content === content) return;
+    const next = [...prev, { role, content: content.slice(0, 400) }].slice(-16);
+    recentMessagesRef.current = next;
+    setRecentMessages(next);
   }, []);
 
   useEffect(() => {
@@ -982,6 +1240,52 @@ export function useLiveWhiteboardTutor(
         setIsFollowingTutor(true);
       }
 
+      if (action.kind === 'control_camera') {
+        if (action.mode === 'fit_all') {
+          const all = itemsRef.current;
+          if (all.length === 0) {
+            updateCameraIfFollowing(DEFAULT_CAMERA);
+            return;
+          }
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const it of all) {
+            const box = estimateItemBox(it);
+            const h = measureItemActualHeight(it);
+            minX = Math.min(minX, box.x);
+            minY = Math.min(minY, box.y);
+            maxX = Math.max(maxX, box.x + box.w);
+            maxY = Math.max(maxY, box.y + h);
+          }
+          const spanW = Math.max(480, maxX - minX + 80);
+          const spanH = Math.max(360, maxY - minY + 120);
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+          const vh = typeof window !== 'undefined' ? Math.max(420, window.innerHeight - 240) : 640;
+          const fitZoom = Math.max(0.45, Math.min(0.92, Math.min(vw / spanW, vh / spanH)));
+          updateCameraIfFollowing({
+            x: (minX + maxX) / 2,
+            y: (minY + maxY) / 2,
+            zoom: fitZoom,
+          });
+          return;
+        }
+
+        const target =
+          (action.targetId
+            ? itemsRef.current.find((it) => it.id === action.targetId)
+            : undefined) ?? itemsRef.current[itemsRef.current.length - 1];
+        if (target) {
+          const focus = computeItemFocusPoint(target, false);
+          updateCameraIfFollowing({
+            ...focus,
+            zoom: action.zoom ?? focus.zoom,
+          });
+        }
+        return;
+      }
+
       if (action.kind === 'clear_board') {
         stopQuranAudio();
         setItems([]);
@@ -1035,6 +1339,97 @@ export function useLiveWhiteboardTutor(
           x: x + 270,
           y: y + Math.min(estH / 2, 160),
           zoom: 1,
+        });
+        return;
+      }
+
+      if (action.kind === 'show_dalil_card') {
+        const x = 60;
+        const actualBottom = getColumnActualBottom(itemsRef.current, 'left', 52);
+        const y = Math.max(layoutRef.current.leftY, itemsRef.current.length === 0 ? 64 : actualBottom + 28);
+        const estH = action.arabic ? 300 : 230;
+        const newItem: DalilCanvasItem = {
+          kind: 'dalil_card',
+          id: action.id,
+          category: action.category,
+          title: action.title,
+          source: action.source,
+          arabic: action.arabic,
+          latin: action.latin,
+          translation: action.translation,
+          note: action.note,
+          x,
+          y,
+        };
+        layoutRef.current.leftY = y + estH + 28;
+        const nextItems = [...itemsRef.current, newItem];
+        itemsRef.current = nextItems;
+        setItems(nextItems);
+        setHighlightBox(null);
+        scheduleColumnReflow(newItem.id);
+        updateCameraIfFollowing({
+          x: x + 260,
+          y: y + estH / 2,
+          zoom: 0.98,
+        });
+        return;
+      }
+
+      if (action.kind === 'draw_schema') {
+        const x = 60;
+        const actualBottom = getColumnActualBottom(itemsRef.current, 'left', 52);
+        const y = Math.max(layoutRef.current.leftY, itemsRef.current.length === 0 ? 64 : actualBottom + 28);
+        const estH = 340;
+        const newItem: SchemaCanvasItem = {
+          kind: 'schema',
+          id: action.id,
+          title: action.title,
+          schemaType: action.schemaType,
+          mermaidCode: action.mermaidCode,
+          caption: action.caption,
+          x,
+          y,
+        };
+        layoutRef.current.leftY = y + estH + 28;
+        const nextItems = [...itemsRef.current, newItem];
+        itemsRef.current = nextItems;
+        setItems(nextItems);
+        setHighlightBox(null);
+        scheduleColumnReflow(newItem.id);
+        updateCameraIfFollowing({
+          x: x + 280,
+          y: y + estH / 2,
+          zoom: 0.96,
+        });
+        return;
+      }
+
+      if (action.kind === 'draw_chart') {
+        const x = 60;
+        const actualBottom = getColumnActualBottom(itemsRef.current, 'left', 52);
+        const y = Math.max(layoutRef.current.leftY, itemsRef.current.length === 0 ? 64 : actualBottom + 28);
+        const estH = 300;
+        const newItem: ChartCanvasItem = {
+          kind: 'chart',
+          id: action.id,
+          title: action.title,
+          chartType: action.chartType,
+          unit: action.unit,
+          items: action.items,
+          caption: action.caption,
+          x,
+          y,
+        };
+        layoutRef.current.leftY = y + estH + 28;
+        const nextItems = [...itemsRef.current, newItem];
+        itemsRef.current = nextItems;
+        setItems(nextItems);
+        setHighlightBox(null);
+        scheduleColumnReflow(newItem.id);
+        updateCameraIfFollowing({
+          x: x + 270,
+          y: y + estH / 2,
+          zoom: 0.96,
         });
         return;
       }
@@ -1101,15 +1496,12 @@ export function useLiveWhiteboardTutor(
       }
 
       if (action.kind === 'show_quran_ayah') {
-        const hasLeft = itemsRef.current.some(
-          (i) => i.x < 560
+        const x = 60;
+        const actualLeftBottom = getColumnActualBottom(itemsRef.current, 'left', 52);
+        const y = Math.max(
+          layoutRef.current.leftY,
+          itemsRef.current.length === 0 ? 64 : actualLeftBottom + 28
         );
-        const x = hasLeft ? 650 : 90;
-        const actualRightBottom = getColumnActualBottom(itemsRef.current, 'right', 118);
-        const actualLeftBottom = getColumnActualBottom(itemsRef.current, 'left', 64);
-        const y = hasLeft
-          ? Math.max(layoutRef.current.rightY, actualRightBottom === 118 ? 118 : actualRightBottom + 28)
-          : Math.max(layoutRef.current.leftY, actualLeftBottom === 64 ? 64 : actualLeftBottom + 28);
 
         const newItem: QuranAyahCanvasItem = {
           kind: 'quran_ayah',
@@ -1132,11 +1524,7 @@ export function useLiveWhiteboardTutor(
         };
 
         const estH = estimateItemBox(newItem).h;
-        if (hasLeft) {
-          layoutRef.current.rightY = y + estH + 32;
-        } else {
-          layoutRef.current.leftY = y + estH + 32;
-        }
+        layoutRef.current.leftY = y + estH + 32;
 
         const nextItems = [...itemsRef.current, newItem];
         itemsRef.current = nextItems;
@@ -1313,15 +1701,50 @@ export function useLiveWhiteboardTutor(
       if (action.kind === 'highlight_board_item') {
         const allItems = itemsRef.current;
         if (allItems.length === 0) return;
+        const queryHint = `${action.label ?? ''} ${action.matchText ?? ''}`;
+        const looksLikeQuranOrTajwid =
+          /[\u0600-\u06FF]/.test(queryHint) ||
+          /\b(tajwid|mad\b|idgham|ikhfa|izhar|iqlab|qalqalah|ghunnah|ayat|surah|qs\.)/i.test(
+            queryHint
+          );
         const target =
           allItems.find((i) => i.id === action.targetId) ||
-          [...allItems].reverse().find((i) => i.kind === 'diagram' || i.kind === 'handwriting' || i.kind === 'table') ||
+          (looksLikeQuranOrTajwid
+            ? [...allItems].reverse().find((i) => i.kind === 'quran_ayah')
+            : undefined) ||
+          [...allItems]
+            .reverse()
+            .find(
+              (i) =>
+                i.kind === 'quran_ayah' ||
+                i.kind === 'diagram' ||
+                i.kind === 'handwriting' ||
+                i.kind === 'table' ||
+                i.kind === 'schema' ||
+                i.kind === 'chart' ||
+                i.kind === 'dalil_card'
+            ) ||
           allItems[allItems.length - 1];
         if (!target) return;
 
         let nextHighlight: ActiveHighlightBox | null = null;
+        let preferredZoom = 1.02;
 
-        if (target.kind === 'diagram') {
+        if (target.kind === 'quran_ayah') {
+          const ayahRect = measureQuranAyahRowRect(target, action.matchText, action.label);
+          const fallbackBox = estimateItemBox(target);
+          nextHighlight = {
+            id: `live-hl-${Date.now()}`,
+            targetX: ayahRect?.targetX ?? fallbackBox.x,
+            targetY: ayahRect?.targetY ?? fallbackBox.y,
+            width: ayahRect?.width ?? fallbackBox.w,
+            height: ayahRect?.height ?? Math.min(fallbackBox.h, 240),
+            label: action.label,
+            matchText: action.matchText,
+            targetItemId: target.id,
+          };
+          preferredZoom = ayahRect ? 1.04 : 0.98;
+        } else if (target.kind === 'diagram') {
           const anchor = findMatchingDiagramAnchor(
             target.partAnchors,
             action.matchText || action.label
@@ -1336,7 +1759,7 @@ export function useLiveWhiteboardTutor(
             };
           }
         } else if (target.kind === 'handwriting') {
-          const lines = target.text.split('\n');
+          const lines = normalizeBoardNewlines(target.text).split('\n');
           const matched = findMatchingLineIndices(
             lines,
             action.matchText,
@@ -1360,6 +1783,7 @@ export function useLiveWhiteboardTutor(
               width: measured?.width ?? fallbackBox.w + 20,
               height: measured?.height ?? fallbackBox.h + 12,
               label: action.label,
+              matchText: action.matchText,
               targetItemId: target.id,
               matchedIndices: matched,
               isNonContiguous: !contiguous,
@@ -1390,6 +1814,7 @@ export function useLiveWhiteboardTutor(
               width: measured?.width ?? fallbackBox.w + 20,
               height: measured?.height ?? fallbackBox.h + 12,
               label: action.label,
+              matchText: action.matchText,
               targetItemId: target.id,
               matchedIndices: matched,
               isNonContiguous: !contiguous,
@@ -1411,11 +1836,12 @@ export function useLiveWhiteboardTutor(
           };
         }
 
+        lastFocusedItemIdRef.current = target.id;
         setHighlightBox(nextHighlight);
         updateCameraIfFollowing({
           x: nextHighlight.targetX + nextHighlight.width / 2,
           y: nextHighlight.targetY + nextHighlight.height / 2,
-          zoom: 1.02,
+          zoom: preferredZoom,
         });
 
         if (highlightTimerRef.current) {
@@ -1478,6 +1904,7 @@ export function useLiveWhiteboardTutor(
       setError(null);
       setMicNotice(null);
       setUserSubtitle('');
+      userSubtitleRef.current = '';
       setAiSubtitle('');
       aiSubtitleRef.current = '';
       setHighlightBox(null);
@@ -1487,6 +1914,8 @@ export function useLiveWhiteboardTutor(
         isRestoringSnapshotRef.current = true;
         itemsRef.current = [];
         setItems([]);
+        recentMessagesRef.current = [];
+        setRecentMessages([]);
         layoutRef.current = { leftY: 64, rightY: 118 };
         lastFocusedItemIdRef.current = null;
         setIsFollowingTutor(true);
@@ -1498,6 +1927,17 @@ export function useLiveWhiteboardTutor(
       const restoredItems = Array.isArray(detail.boardItems) ? detail.boardItems : [];
       itemsRef.current = restoredItems;
       setItems(restoredItems);
+      const restoredMsgs = Array.isArray(detail.messages)
+        ? detail.messages
+            .filter((m) => m.kind !== 'board_action' && m.content.trim().length > 0)
+            .slice(-16)
+            .map((m) => ({
+              role: m.role === 'student' ? ('student' as const) : ('tutor' as const),
+              content: m.content.trim().slice(0, 400),
+            }))
+        : [];
+      recentMessagesRef.current = restoredMsgs;
+      setRecentMessages(restoredMsgs);
       layoutRef.current = {
         leftY: detail.layoutState?.leftY ?? 64,
         rightY: detail.layoutState?.rightY ?? 118,
@@ -1599,6 +2039,8 @@ export function useLiveWhiteboardTutor(
 
       ws.onopen = () => {
         lastSentStyleRef.current = teachingStyleRef.current;
+        const hasLocalResume =
+          itemsRef.current.length > 0 || recentMessagesRef.current.length > 0;
         ws.send(
           JSON.stringify({
             type: 'setup',
@@ -1613,6 +2055,9 @@ export function useLiveWhiteboardTutor(
                   ? String(lessonIdRef.current)
                   : undefined,
               launchMode: launchModeRef.current,
+              resumeSnapshot: hasLocalResume
+                ? buildCompactResumeSnapshot(itemsRef.current, recentMessagesRef.current)
+                : undefined,
             },
           })
         );
@@ -1676,8 +2121,9 @@ export function useLiveWhiteboardTutor(
           if (msg.role === 'user') {
             setUserSubtitle((prev) => {
               const incoming = msg.text;
-              if (!prev || isAiTurnDoneRef.current) return incoming.trim();
-              return `${prev}${incoming}`.trim();
+              const next = !prev || isAiTurnDoneRef.current ? incoming.trim() : `${prev}${incoming}`.trim();
+              userSubtitleRef.current = next;
+              return next;
             });
           } else {
             if (isAiTurnDoneRef.current) {
@@ -1709,6 +2155,13 @@ export function useLiveWhiteboardTutor(
 
         if (msg.type === 'turn_complete') {
           isAiTurnDoneRef.current = true;
+          if (userSubtitleRef.current.trim()) {
+            pushLocalMessage('student', userSubtitleRef.current);
+            userSubtitleRef.current = '';
+          }
+          if (aiSubtitleRef.current.trim()) {
+            pushLocalMessage('tutor', aiSubtitleRef.current);
+          }
           // Clear any lingering evaluating spinner on active socratic card
           setItems((prev) =>
             prev.some((i) => i.kind === 'socratic_card' && i.isEvaluating)
@@ -1783,12 +2236,14 @@ export function useLiveWhiteboardTutor(
       markLiveActivity();
       streamerRef.current?.stopPlayback();
       setUserSubtitle(cleaned);
+      userSubtitleRef.current = '';
+      pushLocalMessage('student', cleaned);
       aiSubtitleRef.current = '';
       setAiSubtitle('');
       isAiTurnDoneRef.current = true;
       socket.send(JSON.stringify({ type: 'text', text: cleaned }));
     },
-    [startLiveSession, stopQuranAudio]
+    [pushLocalMessage, startLiveSession, stopQuranAudio]
   );
 
   const selectBoardTarget = useCallback(
@@ -1990,6 +2445,8 @@ export function useLiveWhiteboardTutor(
     lastFocusedItemIdRef.current = null;
     setItems([]);
     itemsRef.current = [];
+    recentMessagesRef.current = [];
+    setRecentMessages([]);
     setHighlightBox(null);
     setStudentSelection(null);
     layoutRef.current = { leftY: 64, rightY: 118 };
@@ -2112,6 +2569,7 @@ export function useLiveWhiteboardTutor(
     activeModel,
     aiSubtitle,
     userSubtitle,
+    recentMessages,
     items,
     activeSocraticCard,
     highlightBox,

@@ -17,8 +17,11 @@ import { HandwritingText } from './HandwritingText';
 import { DiagramCard } from './DiagramCard';
 import { MathCard } from './MathCard';
 import { BoardTable } from './BoardTable';
+import { ChartCard } from './ChartCard';
+import { DalilCard } from './DalilCard';
 import { QuranAyahCard } from './QuranAyahCard';
 import { QuizCardWidget } from './QuizCardWidget';
+import { SchemaCard } from './SchemaCard';
 import { SocraticPromptCard } from './SocraticPromptCard';
 import ngajarinMascot from '../assets/ngajarin-mascot.png';
 
@@ -200,6 +203,39 @@ function resolveTappedBoardSelection(
       itemKind: item.kind,
       label: truncateLabel(`Diagram: ${item.caption}`),
       detailText: `Diagram "${item.caption}" (id="${item.id}")`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'schema') {
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Skema: ${item.title}`),
+      detailText: `Skema "${item.title}" (${item.schemaType}, id="${item.id}")${item.caption ? ` — ${item.caption}` : ''}`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'chart') {
+    const summary = item.items
+      .map((e) => `${e.label}: ${e.value}${item.unit ? ` ${item.unit}` : ''}`)
+      .join(', ');
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`Grafik: ${item.title}`),
+      detailText: `Grafik "${item.title}" (id="${item.id}") — ${summary}`,
+      rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
+    };
+  }
+
+  if (item.kind === 'dalil_card') {
+    return {
+      itemId: item.id,
+      itemKind: item.kind,
+      label: truncateLabel(`${item.title} (${item.source})`),
+      detailText: `Kartu Dalil "${item.title}" (${item.source}, id="${item.id}") — "${item.translation}"`,
       rect: measureSubElementCanvasRect(cardEl, null, item.x, item.y),
     };
   }
@@ -499,13 +535,20 @@ export function InteractiveCanvas({
         }}
       >
         {items.map((item) => {
-          const matchedSet =
+          const isTutorTargetingThis = Boolean(
             highlightBox &&
-            highlightBox.targetItemId === item.id &&
-            highlightBox.matchedIndices &&
+              highlightBox.targetItemId === item.id &&
+              highlightBox.variant !== 'student'
+          );
+          const matchedSet =
+            isTutorTargetingThis &&
+            highlightBox?.matchedIndices &&
             highlightBox.matchedIndices.length > 0
               ? new Set(highlightBox.matchedIndices)
               : undefined;
+          const activeItemHighlight = isTutorTargetingThis
+            ? { label: highlightBox?.label, matchText: highlightBox?.matchText }
+            : null;
           switch (item.kind) {
             case 'handwriting':
               return (
@@ -514,6 +557,8 @@ export function InteractiveCanvas({
                   item={item}
                   isPaused={isPaused}
                   highlightedLines={matchedSet}
+                  highlightMatchText={activeItemHighlight?.matchText}
+                  highlightLabel={activeItemHighlight?.label}
                 />
               );
             case 'diagram':
@@ -521,24 +566,50 @@ export function InteractiveCanvas({
             case 'math_card':
               return <MathCard key={item.id} item={item} />;
             case 'table':
-              return <BoardTable key={item.id} item={item} highlightedRows={matchedSet} />;
+              return (
+                <BoardTable
+                  key={item.id}
+                  item={item}
+                  highlightedRows={matchedSet}
+                  highlightMatchText={activeItemHighlight?.matchText}
+                  highlightLabel={activeItemHighlight?.label}
+                />
+              );
+            case 'schema':
+              return (
+                <SchemaCard
+                  key={item.id}
+                  item={item}
+                  activeHighlight={activeItemHighlight}
+                />
+              );
+            case 'chart':
+              return (
+                <ChartCard
+                  key={item.id}
+                  item={item}
+                  activeHighlight={activeItemHighlight}
+                />
+              );
             case 'quran_ayah':
               return (
                 <QuranAyahCard
                   key={item.id}
                   item={item}
                   activeRecitingKey={activeQuranRecitingKey}
-                  activeHighlight={
-                    highlightBox &&
-                    highlightBox.targetItemId === item.id &&
-                    highlightBox.variant !== 'student'
-                      ? { label: highlightBox.label, matchText: highlightBox.matchText }
-                      : null
-                  }
+                  activeHighlight={activeItemHighlight}
                   onPlayAyah={onPlayQuranAyah}
                   onPlayAllAyahs={onPlayQuranAll}
                   onStopAudio={onStopQuranAudio}
                   onChangeQari={onChangeQuranQari}
+                />
+              );
+            case 'dalil_card':
+              return (
+                <DalilCard
+                  key={item.id}
+                  item={item}
+                  activeHighlight={activeItemHighlight}
                 />
               );
             case 'socratic_card':
@@ -568,7 +639,16 @@ export function InteractiveCanvas({
           !(
             highlightBox.variant !== 'student' &&
             highlightBox.targetItemId &&
-            items.some((it) => it.id === highlightBox.targetItemId && it.kind === 'quran_ayah')
+            items.some(
+              (it) =>
+                it.id === highlightBox.targetItemId &&
+                (it.kind === 'quran_ayah' ||
+                  it.kind === 'dalil_card' ||
+                  it.kind === 'handwriting' ||
+                  it.kind === 'table' ||
+                  it.kind === 'schema' ||
+                  it.kind === 'chart')
+            )
           ) && (
           <div
             key={highlightBox.id}

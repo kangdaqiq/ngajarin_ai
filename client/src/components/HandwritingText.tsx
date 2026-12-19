@@ -1,19 +1,47 @@
 import type { HandwritingCanvasItem } from '../types/lesson';
+import {
+  normalizeBoardNewlines,
+  splitTextByHighlightPhrase,
+} from '../utils/boardHighlightMatcher';
 
 interface HandwritingTextProps {
   item: HandwritingCanvasItem;
   isPaused: boolean;
   highlightedLines?: Set<number>;
+  highlightMatchText?: string;
+  highlightLabel?: string;
 }
 
-function normalizeNewlines(raw: string): string {
-  return raw.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
+function renderHighlightedLineText(line: string, matchText?: string) {
+  if (!line) return '\u00A0';
+  const parts = splitTextByHighlightPhrase(line, matchText);
+  if (parts.length <= 1 && !parts[0]?.highlighted) {
+    return line;
+  }
+  return parts.map((part, idx) =>
+    part.highlighted ? (
+      <mark key={idx} className="solvely-inline-mark">
+        {part.text}
+      </mark>
+    ) : (
+      <span key={idx}>{part.text}</span>
+    )
+  );
 }
 
-export function HandwritingText({ item, highlightedLines }: HandwritingTextProps) {
-  const fullText = normalizeNewlines(item.text);
+export function HandwritingText({
+  item,
+  highlightedLines,
+  highlightMatchText,
+  highlightLabel,
+}: HandwritingTextProps) {
+  const fullText = normalizeBoardNewlines(item.text);
   const lines = fullText.split('\n');
   const isSingleLine = lines.length <= 1;
+  const firstHighlightedIdx =
+    highlightedLines && highlightedLines.size > 0
+      ? Math.min(...Array.from(highlightedLines))
+      : -1;
 
   return (
     <div
@@ -34,21 +62,36 @@ export function HandwritingText({ item, highlightedLines }: HandwritingTextProps
             highlightedLines?.has(0) ? 'is-line-highlighted' : ''
           }`}
         >
-          {fullText}
+          {highlightedLines?.has(0)
+            ? renderHighlightedLineText(fullText, highlightMatchText)
+            : fullText}
+          {highlightedLines?.has(0) && highlightLabel && (
+            <span className="solvely-inline-hl-badge">{highlightLabel}</span>
+          )}
         </span>
       ) : (
         <div className="solvely-handwriting-lines">
-          {lines.map((line, idx) => (
-            <div
-              key={idx}
-              data-hw-line-index={idx}
-              className={`solvely-hw-line ${idx === 0 && item.underline ? 'is-underlined' : ''} ${
-                highlightedLines?.has(idx) ? 'is-line-highlighted' : ''
-              }`}
-            >
-              {line || '\u00A0'}
-            </div>
-          ))}
+          {lines.map((line, idx) => {
+            const isHighlighted = Boolean(highlightedLines?.has(idx));
+            return (
+              <div
+                key={idx}
+                data-hw-line-index={idx}
+                className={`solvely-hw-line ${idx === 0 && item.underline ? 'is-underlined' : ''} ${
+                  isHighlighted ? 'is-line-highlighted' : ''
+                }`}
+              >
+                <span>
+                  {isHighlighted
+                    ? renderHighlightedLineText(line, highlightMatchText)
+                    : line || '\u00A0'}
+                </span>
+                {idx === firstHighlightedIdx && highlightLabel && (
+                  <span className="solvely-inline-hl-badge">{highlightLabel}</span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
